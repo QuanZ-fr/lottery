@@ -4,6 +4,7 @@ import cn.bugstack.middleware.db.router.annotation.DBRouter;
 import cn.bugstack.middleware.db.router.annotation.DBRouterStrategy;
 import cn.itedus.lottery.infrastructure.po.UserStrategyExport;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 
@@ -25,6 +26,11 @@ public interface IUserStrategyExportDao {
     @DBRouter(key = "uId")
     void insert(UserStrategyExport userStrategyExport);
 
+    // Callers establish the shard route before starting the transaction.
+    boolean hasRecordedDraw(@Param("uId") String uId, @Param("uuid") String uuid);
+
+    UserStrategyExport findForDelivery(@Param("uId") String uId, @Param("orderId") Long orderId);
+
     /**
      * 查询数据
      * @param uId 用户ID
@@ -37,8 +43,7 @@ public interface IUserStrategyExportDao {
      * 更新发奖状态
      * @param userStrategyExport 发奖信息
      */
-    @DBRouter
-    void updateUserAwardState(UserStrategyExport userStrategyExport);
+    int updateUserAwardState(UserStrategyExport userStrategyExport);
 
     /**
      * 更新发送MQ状态

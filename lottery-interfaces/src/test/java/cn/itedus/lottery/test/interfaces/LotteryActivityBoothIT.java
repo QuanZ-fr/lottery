@@ -24,9 +24,9 @@ import java.util.HashMap;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class LotteryActivityBoothTest {
+public class LotteryActivityBoothIT {
 
-    private Logger logger = LoggerFactory.getLogger(LotteryActivityBoothTest.class);
+    private Logger logger = LoggerFactory.getLogger(LotteryActivityBoothIT.class);
 
     @Resource
     private ILotteryActivityBooth lotteryActivityBooth;

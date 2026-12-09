@@ -6,7 +6,7 @@ import cn.itedus.lottery.domain.strategy.model.res.DrawResult;
 import cn.itedus.lottery.domain.strategy.model.vo.AwardRateVO;
 import cn.itedus.lottery.domain.strategy.service.algorithm.IDrawAlgorithm;
 import cn.itedus.lottery.domain.strategy.service.draw.IDrawExec;
-import cn.itedus.lottery.test.SpringRunnerTest;
+import cn.itedus.lottery.test.SpringRunnerIT;
 import com.alibaba.fastjson.JSON;
 import org.junit.Before;
 import org.junit.Test;
@@ -28,9 +28,9 @@ import java.util.List;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class DrawAlgorithmTest {
+public class DrawAlgorithmIT {
 
-    private Logger logger = LoggerFactory.getLogger(SpringRunnerTest.class);
+    private Logger logger = LoggerFactory.getLogger(SpringRunnerIT.class);
 
     @Resource(name = "entiretyRateRandomDrawAlgorithm")
 //    @Resource(name = "singleRateRandomDrawAlgorithm")

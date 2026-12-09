@@ -20,9 +20,9 @@ import javax.annotation.Resource;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class RedisUtilTest {
+public class RedisUtilIT {
 
-    private Logger logger = LoggerFactory.getLogger(RedisUtilTest.class);
+    private Logger logger = LoggerFactory.getLogger(RedisUtilIT.class);
 
     @Resource
     private RedisUtil redisUtil;
@@ -55,7 +55,7 @@ public class RedisUtilTest {
          * 	at org.springframework.data.redis.core.AbstractOperations.execute(AbstractOperations.java:97)
          * 	at org.springframework.data.redis.core.DefaultValueOperations.get(DefaultValueOperations.java:54)
          * 	at cn.itedus.lottery.infrastructure.util.RedisUtil.get(RedisUtil.java:101)
-         * 	at cn.itedus.lottery.test.infrastructure.RedisUtilTest.test_get(RedisUtilTest.java:37)
+         * 	at cn.itedus.lottery.test.infrastructure.RedisUtilIT.test_get(RedisUtilIT.java:37)
          * 	at sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
          * 	at sun.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:62)
          * 	at sun.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)

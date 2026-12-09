@@ -4,7 +4,6 @@ import cn.itedus.lottery.common.Constants;
 import cn.itedus.lottery.domain.rule.service.logic.LogicFilter;
 import cn.itedus.lottery.domain.rule.service.logic.impl.UserAgeFilter;
 import cn.itedus.lottery.domain.rule.service.logic.impl.UserGenderFilter;
-import jdk.nashorn.internal.ir.annotations.Reference;
 
 import javax.annotation.PostConstruct;
 import javax.annotation.Resource;

@@ -61,6 +61,8 @@ public interface IUserTakeActivityRepository {
      */
     void saveUserStrategyExport(DrawOrderVO drawOrder);
 
+    boolean hasRecordedDraw(String uId, Long takeId);
+
     /**
      * 查询是否存在未执行抽奖领取活动单【user_take_activity 存在 state = 0，领取了但抽奖过程失败的，可以直接返回领取结果继续抽奖】
      *

@@ -24,20 +24,29 @@ public abstract class AbstractDrawBase extends DrawStrategySupport implements ID
 
     @Override
     public DrawResult doDrawExec(DrawReq req) {
-        // 1. 获取抽奖策略
-        StrategyRich strategyRich = super.queryStrategyRich(req.getStrategyId());
-        StrategyBriefVO strategy = strategyRich.getStrategy();
+        StrategyRich strategy = queryStrategyRich(req.getStrategyId());
+        String awardId = selectAward(req, strategy);
+        if (awardId != null && !strategyRepository.deductStock(req.getStrategyId(), awardId)) {
+            awardId = null;
+        }
+        return buildDrawResult(req.getuId(), req.getStrategyId(), awardId, strategy.getStrategy());
+    }
 
-        // 2. 校验抽奖策略是否已经初始化到内存
-        this.checkAndInitRateData(req.getStrategyId(), strategy.getStrategyMode(), strategyRich.getStrategyDetailList());
+    @Override
+    public String selectAward(DrawReq req) {
+        return selectAward(req, queryStrategyRich(req.getStrategyId()));
+    }
 
-        // 3. 获取不在抽奖范围内的列表，包括：奖品库存为空、风控策略、临时调整等
-        List<String> excludeAwardIds = this.queryExcludeAwardIds(req.getStrategyId());
+    private String selectAward(DrawReq req, StrategyRich strategy) {
+        Long strategyId = req.getStrategyId();
+        Integer strategyMode = strategy.getStrategy().getStrategyMode();
+        checkAndInitRateData(strategyId, strategyMode, strategy.getStrategyDetailList());
+        return drawAlgorithmGroup.get(strategyMode).randomDraw(strategyId, queryExcludeAwardIds(strategyId));
+    }
 
-        // 4. 执行抽奖算法
-        String awardId = this.drawAlgorithm(req.getStrategyId(), drawAlgorithmGroup.get(strategy.getStrategyMode()), excludeAwardIds);
-
-        // 5. 包装中奖结果
+    @Override
+    public DrawResult resultForAward(DrawReq req, String awardId) {
+        StrategyBriefVO strategy = awardId == null ? null : queryStrategyRich(req.getStrategyId()).getStrategy();
         return buildDrawResult(req.getuId(), req.getStrategyId(), awardId, strategy);
     }
 
@@ -48,16 +57,6 @@ public abstract class AbstractDrawBase extends DrawStrategySupport implements ID
      * @return 排除的奖品ID集合
      */
     protected abstract List<String> queryExcludeAwardIds(Long strategyId);
-
-    /**
-     * 执行抽奖算法
-     *
-     * @param strategyId      策略ID
-     * @param drawAlgorithm   抽奖算法模型
-     * @param excludeAwardIds 排除的抽奖ID集合
-     * @return 中奖奖品ID
-     */
-    protected abstract String drawAlgorithm(Long strategyId, IDrawAlgorithm drawAlgorithm, List<String> excludeAwardIds);
 
     /**
      * 校验抽奖策略是否已经初始化到内存

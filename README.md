@@ -1,5 +1,7 @@
 # :gift: Lottery 抽奖系统 - 基于领域驱动设计的四层架构实践
 
+[抽奖可靠性改造、数据库迁移与测试说明](doc/reliability.md)
+
 ![](https://gitcode.net/KnowledgePlanet/Lottery/-/raw/master/doc/_media/首图.png)
 
 <div align="center">

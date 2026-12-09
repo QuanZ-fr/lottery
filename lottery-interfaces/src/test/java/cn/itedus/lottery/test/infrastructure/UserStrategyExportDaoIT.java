@@ -25,9 +25,9 @@ import java.util.Map;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class UserStrategyExportDaoTest {
+public class UserStrategyExportDaoIT {
 
-    private Logger logger = LoggerFactory.getLogger(UserStrategyExportDaoTest.class);
+    private Logger logger = LoggerFactory.getLogger(UserStrategyExportDaoIT.class);
 
     @Resource
     private IUserStrategyExportDao userStrategyExportDao;

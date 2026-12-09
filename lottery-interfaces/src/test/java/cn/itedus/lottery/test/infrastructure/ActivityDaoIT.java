@@ -21,9 +21,9 @@ import javax.annotation.Resource;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class ActivityDaoTest {
+public class ActivityDaoIT {
 
-    private Logger logger = LoggerFactory.getLogger(ActivityDaoTest.class);
+    private Logger logger = LoggerFactory.getLogger(ActivityDaoIT.class);
 
     @Resource
     private IActivityDao activityDao;

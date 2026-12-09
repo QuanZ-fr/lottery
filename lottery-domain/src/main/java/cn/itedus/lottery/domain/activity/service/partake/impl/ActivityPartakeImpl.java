@@ -12,8 +12,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
 import java.util.Date;
 import java.util.List;
@@ -38,6 +40,15 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
 
     @Resource
     private IDBRouterStrategy dbRouter;
+
+    private TransactionTemplate drawOrderTransaction;
+
+    @PostConstruct
+    void configureDrawOrderTransaction() {
+        // The reservation transaction uses the default database. Suspend it before opening a shard connection.
+        drawOrderTransaction = new TransactionTemplate(transactionTemplate.getTransactionManager());
+        drawOrderTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
 
     @Override
     protected UserTakeActivityVO queryNoConsumedTakeActivityOrder(Long activityId, String uId) {
@@ -125,7 +136,7 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
     public Result recordDrawOrder(DrawOrderVO drawOrder) {
         try {
             dbRouter.doRouter(drawOrder.getuId());
-            return transactionTemplate.execute(status -> {
+            return drawOrderTransaction.execute(status -> {
                 try {
                     // 锁定活动领取记录
                     int lockCount = userTakeActivityRepository.lockTackActivity(drawOrder.getuId(), drawOrder.getActivityId(), drawOrder.getTakeId());
@@ -151,10 +162,21 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
     }
 
     @Override
+    public boolean hasRecordedDraw(String uId, Long takeId) {
+        try {
+            dbRouter.doRouter(uId);
+            return Boolean.TRUE.equals(drawOrderTransaction.execute(status ->
+                    userTakeActivityRepository.hasRecordedDraw(uId, takeId)));
+        } finally {
+            dbRouter.clear();
+        }
+    }
+
+    @Override
     public Result lockTackActivity(String uId, Long activityId, Long takeId) {
         try {
             dbRouter.doRouter(uId);
-            return transactionTemplate.execute(status -> {
+            return drawOrderTransaction.execute(status -> {
                 try {
                     // 锁定活动领取记录
                     int lockCount = userTakeActivityRepository.lockTackActivity(uId, activityId, takeId);

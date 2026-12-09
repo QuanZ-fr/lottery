@@ -36,6 +36,8 @@ public interface IStrategyDetailDao {
      */
     int deductStock(StrategyDetail strategyDetailReq);
 
+    int restoreStock(StrategyDetail strategyDetailReq);
+
     /**
      * 插入策略配置组
      *

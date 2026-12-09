@@ -36,9 +36,9 @@ import java.util.List;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class ActivityTest {
+public class ActivityIT {
 
-    private Logger logger = LoggerFactory.getLogger(ActivityTest.class);
+    private Logger logger = LoggerFactory.getLogger(ActivityIT.class);
 
     @Resource
     private IActivityDeploy activityDeploy;

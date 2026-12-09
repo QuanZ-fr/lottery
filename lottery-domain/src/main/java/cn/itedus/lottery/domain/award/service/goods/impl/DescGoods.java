@@ -3,7 +3,6 @@ package cn.itedus.lottery.domain.award.service.goods.impl;
 import cn.itedus.lottery.common.Constants;
 import cn.itedus.lottery.domain.award.model.req.GoodsReq;
 import cn.itedus.lottery.domain.award.model.res.DistributionRes;
-import cn.itedus.lottery.domain.award.service.goods.DistributionBase;
 import cn.itedus.lottery.domain.award.service.goods.IDistributionGoods;
 import org.springframework.stereotype.Component;
 
@@ -15,13 +14,10 @@ import org.springframework.stereotype.Component;
  * @Copyright: 公众号：bugstack虫洞栈 | 博客：https://bugstack.cn - 沉淀、分享、成长，让自己和他人都能有所收获！
  */
 @Component
-public class DescGoods extends DistributionBase implements IDistributionGoods {
+public class DescGoods implements IDistributionGoods {
 
     @Override
     public DistributionRes doDistribution(GoodsReq req) {
-
-        super.updateUserAwardState(req.getuId(), req.getOrderId(), req.getAwardId(), Constants.GrantState.COMPLETE.getCode());
-
         return new DistributionRes(req.getuId(), Constants.AwardState.SUCCESS.getCode(), Constants.AwardState.SUCCESS.getInfo());
     }
 
