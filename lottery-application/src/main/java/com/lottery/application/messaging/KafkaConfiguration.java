@@ -1,5 +1,7 @@
 package com.lottery.application.messaging;
 
+import org.apache.kafka.common.TopicPartition;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
@@ -20,7 +22,11 @@ public class KafkaConfiguration {
 
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
-        DeadLetterPublishingRecoverer deadLetters = new DeadLetterPublishingRecoverer(kafka);
+        DeadLetterPublishingRecoverer deadLetters = new DeadLetterPublishingRecoverer(kafka, (record, failure) -> {
+            boolean legacy = Topics.LEGACY_INVOICES.equals(record.topic())
+                    || Topics.LEGACY_PARTICIPATIONS.equals(record.topic());
+            return new TopicPartition(record.topic() + ".DLT", legacy ? -1 : record.partition());
+        });
         // If the dead-letter write fails, the offset is not committed and the message is processed again.
         deadLetters.setFailIfSendResultIsError(true);
         ExponentialBackOff backOff = new ExponentialBackOff(1_000, 2);
@@ -42,6 +48,18 @@ public class KafkaConfiguration {
                 TopicBuilder.name(Topics.PARTICIPATIONS).partitions(PARTITIONS).build(),
                 TopicBuilder.name(Topics.PARTICIPATIONS + ".DLT")
                         .partitions(PARTITIONS)
+                        .build());
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "lottery.kafka.legacy-topics-enabled", havingValue = "true")
+    KafkaAdmin.NewTopics legacyLotteryTopics() {
+        return new KafkaAdmin.NewTopics(
+                TopicBuilder.name(Topics.LEGACY_INVOICES).partitions(1).build(),
+                TopicBuilder.name(Topics.LEGACY_INVOICES + ".DLT").partitions(1).build(),
+                TopicBuilder.name(Topics.LEGACY_PARTICIPATIONS).partitions(1).build(),
+                TopicBuilder.name(Topics.LEGACY_PARTICIPATIONS + ".DLT")
+                        .partitions(1)
                         .build());
     }
 }

@@ -32,13 +32,14 @@ Docker
 ### Key design points
 
 - **Activity stock.** Redis atomically reserves a unit while the user shard writes the participation. A scheduled
-  job settles stale units and refreshes the database display. If the Redis counter is lost, it is rebuilt from
+  job settles stale units under the same shard lock used by the participation writer and refreshes the database display. If the Redis counter is lost, it is rebuilt from
   participation records across the shards.
 - **Idempotent draws.** Send a unique `Idempotency-Key` for each intended draw. A retry of a recorded draw
   resumes it or returns its existing result.
 - **Sharding.** Participations and orders are split over 2 user databases × 4 tables, routed by a hash of the
   user id (`HashShardRouter`, `ShardRoutingDataSource`, a MyBatis interceptor that rewrites table names).
   Shard work runs in its own transaction (`ShardTransactions`), never inside a main-database transaction.
+- **IDs across replicas.** The main MySQL database assigns disjoint ID ranges for participation and order IDs.
 - **Consistency across databases without 2PC.** A reservation row in the main database records the draw
   decision; the order goes to the user shard in a separate transaction; a recovery job reconciles what a crash
   leaves behind. See [docs/reliability.md](docs/reliability.md).
@@ -153,7 +154,8 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 | `REDIS_HOST`, `KAFKA_BOOTSTRAP_SERVERS` | `localhost` | Redis and Kafka |
 | `LOTTERY_ISSUER_URI` | – | Identity provider (e.g. Keycloak realm URL); tokens are checked with its keys |
 | `LOTTERY_JWT_SECRET` | – | Without an issuer: HS256 key for local tokens, at least 32 bytes |
-| `LOTTERY_WORKER_ID` | `0` | Snowflake worker id, unique per instance (0–1023) |
+| `LOTTERY_LEGACY_TOPICS_ENABLED` | `false` | Consume the old invoice and participation topics during migration |
+| `LOTTERY_AWARD_TYPE_FORMAT` | `NAME` | Award type in HTTP requests. Set `CODE` for providers that expect numeric codes. |
 | `LOTTERY_AWARD_PROVIDER_URL` | – | Prize provider endpoint |
 | `LOTTERY_AWARD_SIMULATION_ENABLED` | `false` | Fake deliveries when no provider is set (local only) |
 | `LOTTERY_DEMO_DATA` | `false` | Load the demo activities |

@@ -15,6 +15,9 @@ public interface ParticipationRepository {
     /** State of the participation, or empty if it was never recorded. */
     Optional<TakeState> takeState(String userId, long takeId);
 
+    /** Returns true if recorded. Otherwise permanently closes this take before its stock can be returned. */
+    boolean settleExpiredStock(String userId, long takeId);
+
     /** Participations the user has left in the activity, or empty if the user never took part. */
     OptionalInt participationsLeft(String userId, long activityId);
 

@@ -16,7 +16,13 @@ public record AwardProviderProperties(
         URI providerUrl,
         @DefaultValue("false") boolean simulationEnabled,
         @DefaultValue("2s") Duration connectTimeout,
-        @DefaultValue("3s") Duration readTimeout) {
+        @DefaultValue("3s") Duration readTimeout,
+        @DefaultValue("NAME") TypeFormat typeFormat) {
+
+    public enum TypeFormat {
+        NAME,
+        CODE
+    }
 
     public AwardProviderProperties {
         if (providerUrl != null

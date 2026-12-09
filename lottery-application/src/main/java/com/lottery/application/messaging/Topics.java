@@ -9,5 +9,8 @@ public final class Topics {
     /** New participations, used to sync the stored activity stock, keyed by activity id. */
     public static final String PARTICIPATIONS = "lottery.participations";
 
+    static final String LEGACY_INVOICES = "lottery_invoice";
+    static final String LEGACY_PARTICIPATIONS = "lottery_activity_partake";
+
     private Topics() {}
 }

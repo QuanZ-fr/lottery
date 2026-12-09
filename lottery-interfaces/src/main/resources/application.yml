@@ -62,8 +62,8 @@ lottery:
   rate-limit:
     draws: 5
     window: 1s
-  ids:
-    worker-id: ${LOTTERY_WORKER_ID:0}
+  kafka:
+    legacy-topics-enabled: ${LOTTERY_LEGACY_TOPICS_ENABLED:false}
   jobs:
     activity-state-cron: "0 * * * * *"
     invoice-retry-delay: PT1M
@@ -71,9 +71,10 @@ lottery:
     recovery-delay: PT1M
   stock:
     reconcile-delay: PT1M
-    # A stock unit taken longer ago than this without a recorded participation was left by a stopped request.
+    # Give normal requests time to record a participation before recovery can close it.
     stale-after: PT10M
   award:
+    type-format: ${LOTTERY_AWARD_TYPE_FORMAT:NAME}
     provider-url: ${LOTTERY_AWARD_PROVIDER_URL:}
     simulation-enabled: ${LOTTERY_AWARD_SIMULATION_ENABLED:false}
   ops:

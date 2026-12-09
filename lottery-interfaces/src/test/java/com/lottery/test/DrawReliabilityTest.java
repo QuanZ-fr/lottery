@@ -114,6 +114,8 @@ class DrawReliabilityTest {
                 + "award_surplus_count INT, PRIMARY KEY (strategy_id, award_id))");
         mainDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, AWARD, 2);
 
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"))
+                .execute(userDatabase);
         userDb.execute(
                 "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
                         + "take_id BIGINT, activity_id BIGINT, activity_name VARCHAR(64), take_date TIMESTAMP, take_count INT, "

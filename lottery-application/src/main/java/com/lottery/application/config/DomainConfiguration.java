@@ -11,7 +11,6 @@ import com.lottery.domain.award.PrizeFulfillment;
 import com.lottery.domain.rule.RuleEngine;
 import com.lottery.domain.rule.RuleTreeRepository;
 import com.lottery.domain.shared.IdGenerator;
-import com.lottery.domain.shared.SnowflakeIdGenerator;
 import com.lottery.domain.strategy.DrawAlgorithm;
 import com.lottery.domain.strategy.PrizeDraw;
 import com.lottery.domain.strategy.StrategyRepository;
@@ -33,11 +32,6 @@ public class DomainConfiguration {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
-    }
-
-    @Bean
-    IdGenerator idGenerator(@Value("${lottery.ids.worker-id:0}") long workerId) {
-        return new SnowflakeIdGenerator(workerId);
     }
 
     @Bean

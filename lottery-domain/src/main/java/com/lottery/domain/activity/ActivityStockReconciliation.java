@@ -48,7 +48,7 @@ public final class ActivityStockReconciliation {
         int givenBack = 0;
         Instant staleBefore = clock.instant().minus(staleAfter);
         for (TakeRef take : stock.inFlightSince(activityId, staleBefore)) {
-            if (participations.takeState(take.userId(), take.takeId()).isPresent()) {
+            if (participations.settleExpiredStock(take.userId(), take.takeId())) {
                 stock.confirm(activityId, take);
                 confirmed++;
             } else {

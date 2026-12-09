@@ -17,9 +17,11 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 class MyBatisParticipationRepositoryTest {
 
@@ -38,6 +40,8 @@ class MyBatisParticipationRepositoryTest {
         first = H2Databases.create();
         second = H2Databases.create();
         for (EmbeddedDatabase shard : List.of(first, second)) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"))
+                    .execute(shard);
             JdbcTemplate jdbc = new JdbcTemplate(shard);
             jdbc.execute("""
                     CREATE TABLE user_take_activity (
@@ -96,6 +100,21 @@ class MyBatisParticipationRepositoryTest {
         assertThat(participations.participationsLeft(FIRST_USER, ACTIVITY)).hasValue(2);
         assertThat(participations.countTakes(ACTIVITY)).isEqualTo(2);
         assertThat(participations.takeState(FIRST_USER, 3)).isEmpty();
+    }
+
+    @Test
+    void recoveryClosesMissingTakesBeforeReturningStock() {
+        assertThat(participations.settleExpiredStock(FIRST_USER, 7)).isFalse();
+
+        assertThatThrownBy(() -> participations.record(take(7, FIRST_USER, ACTIVITY, 1, "late")))
+                .isInstanceOfSatisfying(LotteryException.class, failure -> assertThat(failure.code())
+                        .isEqualTo(ErrorCode.CONCURRENT_REQUEST));
+        assertThat(participations.participationsLeft(FIRST_USER, ACTIVITY)).isEmpty();
+        assertThat(participations.settleExpiredStock(FIRST_USER, 7)).isFalse();
+
+        participations.record(take(8, FIRST_USER, ACTIVITY, 1, "late"));
+        assertThat(participations.settleExpiredStock(FIRST_USER, 8)).isTrue();
+        assertThat(participations.countTakes(ACTIVITY)).isEqualTo(1);
     }
 
     private NewTake take(long takeId, String user, long activityId, int sequence, String requestKey) {
