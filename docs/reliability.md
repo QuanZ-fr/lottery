@@ -59,7 +59,9 @@ recorded meanwhile. Unconfirmed claims are settled first under the user database
 is recorded is confirmed, any other take is marked released and its claim dropped. The claimed count is then
 the participations recorded in the user databases, each counted once. A request that finds the ledger not
 started starts it, or waits for another request to have done so, and tries its claim again. Activities
-created later start at zero.
+created later start at zero. Every ledger transaction locks the claim rows it touches (in key order) before
+the activity row, so a start cannot deadlock with a claim or a release; a transaction InnoDB still picks as a
+lock victim is rolled back whole and run again, up to three times, rather than failing the draw.
 
 Two more measures keep the database from having to refuse often. With replicas, set
 `lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to their number: each take then waits
