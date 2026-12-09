@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>活动管理 · BigLottery</title>
+  <link rel="stylesheet" href="assets/ops.css">
+  <script src="assets/ops.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><span class="brand">BigLottery</span><span>运营后台</span></header>
+  <main>
+    <h1>活动管理</h1>
+    <form id="filters" aria-label="筛选活动">
+      <label>活动 ID<input name="activityId" inputmode="numeric" pattern="[0-9]+" maxlength="19" placeholder="输入活动 ID"></label>
+      <label>活动名称<input name="activityName" maxlength="64" placeholder="输入完整名称"></label>
+      <label>创建人<input name="creator" maxlength="64" placeholder="输入创建人"></label>
+      <div class="actions">
+        <button type="submit">查询</button>
+        <button type="reset" class="secondary">重置</button>
+      </div>
+    </form>
+    <section class="results" aria-labelledby="results-heading">
+      <div class="results-heading">
+        <h2 id="results-heading">活动列表</h2>
+        <span class="help">库存为数据库记录</span>
+      </div>
+      <p id="status" role="status" aria-live="polite" hidden></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="活动数据表">
+        <table>
+          <thead><tr>
+            <th scope="col">活动名称</th><th scope="col">状态</th><th scope="col">剩余 / 总库存</th>
+            <th scope="col">活动时间</th><th scope="col">创建人</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <nav class="pagination" aria-label="结果分页">
+        <span id="summary"></span>
+        <label>每页
+          <select id="size"><option>10</option><option selected>20</option><option>50</option></select>
+        </label>
+        <button id="prev" class="secondary" disabled>上一页</button>
+        <button id="next" class="secondary" disabled>下一页</button>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>
