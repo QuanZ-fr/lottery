@@ -4,8 +4,10 @@ import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.activity.StockLedger;
 import com.lottery.infrastructure.persistence.mapper.StockLedgerMapper;
+import com.lottery.infrastructure.persistence.row.StockHoldRow;
 import com.lottery.infrastructure.sharding.ShardTransactions;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,46 +32,75 @@ public class MyBatisStockLedger implements StockLedger {
 
     @Override
     public boolean claim(long activityId, TakeRef take) {
-        if (tryClaim(activityId, take)) {
-            return true;
-        }
-        if (Boolean.FALSE.equals(transactions.inMain(status -> ledger.ledgerReady(activityId)))) {
+        Claim claim = tryClaim(activityId, take);
+        if (claim == Claim.LEDGER_NOT_STARTED) {
+            // Another request may be starting it too: starting is a no-op once one has, and the claim is then
+            // tried again either way.
             start(activityId);
-            return tryClaim(activityId, take);
+            claim = tryClaim(activityId, take);
         }
-        return false;
+        return claim == Claim.CLAIMED;
+    }
+
+    private enum Claim {
+        CLAIMED,
+        SOLD_OUT,
+        LEDGER_NOT_STARTED
     }
 
     /**
-     * Starts the ledger of an activity that existed before it, from the user databases. While it is not
-     * started no claim commits, so no participation can be recorded meanwhile. Unconfirmed claims are read
-     * first: one recorded between the two reads is counted twice, which only makes the activity sell one unit
-     * less; one released meanwhile is counted although its release decremented the old value, same effect.
-     * Holds are not counted: a take of this version claims its own unit, and those of the stopped version
-     * can never be recorded.
+     * Starts the ledger of an activity that existed before it, from the user databases. Until it is started no
+     * claim commits, and the processes of the earlier version are stopped, so no participation can be recorded
+     * meanwhile.
+     *
+     * <p>Claims left unconfirmed (a process that stopped between recording and confirming, or between claiming
+     * and recording) are settled first under the user database's lock: a recorded take keeps its claim, which
+     * is confirmed, and is counted with the recorded participations; any other take is marked released, so
+     * that it can never be recorded, and its claim is dropped. The claimed count is then exactly the recorded
+     * participations. Those claims are confirmed and dropped in the transaction that starts the ledger, so a
+     * release by the stock job cannot also take them off the count.
      */
     private void start(long activityId) {
-        long unconfirmed = transactions.inMain(status -> ledger.countUnconfirmed(activityId));
+        List<TakeRef> recordedClaims = new ArrayList<>();
+        List<TakeRef> releasedClaims = new ArrayList<>();
+        for (StockHoldRow claim : transactions.inMain(status -> ledger.openClaims(activityId))) {
+            TakeRef take = new TakeRef(claim.userId(), claim.takeId());
+            if (participations.settleExpiredStock(take.userId(), take.takeId())) {
+                recordedClaims.add(take);
+            } else {
+                releasedClaims.add(take);
+            }
+        }
         long recorded = participations.countTakes(activityId);
-        if (transactions.inMain(status -> ledger.startLedger(activityId, recorded + unconfirmed)) == 1) {
+        boolean started = transactions.inMain(status -> {
+            if (ledger.startLedger(activityId, recorded) == 0) {
+                return false;
+            }
+            recordedClaims.forEach(take -> ledger.confirmClaim(activityId, take.userId(), take.takeId()));
+            releasedClaims.forEach(take -> ledger.deleteClaim(activityId, take.userId(), take.takeId()));
+            return true;
+        });
+        if (started) {
             log.info(
-                    "Stock ledger of activity {} started at {} claimed units ({} recorded participations)",
+                    "Stock ledger of activity {} started at {} recorded participations ({} unconfirmed claims"
+                            + " released)",
                     activityId,
-                    recorded + unconfirmed,
-                    recorded);
+                    recorded,
+                    releasedClaims.size());
         }
     }
 
-    private boolean tryClaim(long activityId, TakeRef take) {
+    /** The ledger's state is read in the transaction whose claim failed, under the activity row's lock. */
+    private Claim tryClaim(long activityId, TakeRef take) {
         return transactions.inMain(status -> {
             if (ledger.insertClaim(activityId, take.userId(), take.takeId()) == 0) {
-                return true;
+                return Claim.CLAIMED;
             }
             if (ledger.countUnit(activityId) == 1) {
-                return true;
+                return Claim.CLAIMED;
             }
             status.setRollbackOnly();
-            return false;
+            return Boolean.FALSE.equals(ledger.ledgerReady(activityId)) ? Claim.LEDGER_NOT_STARTED : Claim.SOLD_OUT;
         });
     }
 

@@ -54,10 +54,12 @@ settles unconfirmed claims older than the threshold, for requests that stopped b
 recording. A claim stuck there makes the activity sell less for up to the threshold, never more.
 
 An activity created before the ledger has participations without claims. Its ledger starts on its first
-claim: until then no claim commits, so nothing can be recorded meanwhile, and the claimed count is set to the
-participations recorded in the user databases plus the unconfirmed claims. The races in that count only add
-units (a claim recorded while it is counted, a claim released meanwhile), so the activity can at worst sell
-one unit less per such race. Activities created later start at zero.
+claim: until then no claim commits, and the earlier version's processes are stopped, so nothing can be
+recorded meanwhile. Unconfirmed claims are settled first under the user database's lock: a claim whose take
+is recorded is confirmed, any other take is marked released and its claim dropped. The claimed count is then
+the participations recorded in the user databases, each counted once. A request that finds the ledger not
+started starts it, or waits for another request to have done so, and tries its claim again. Activities
+created later start at zero.
 
 Two more measures keep the database from having to refuse often. With replicas, set
 `lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to their number: each take then waits
@@ -162,7 +164,12 @@ delivery and the local database transaction does not commit.
   holds so stale ones can be found, and version 10 widens `strategy_id` to 64 bits and indexes held orders by
   id. Main version 6 widens `rule_tree_node.tree_id`, main version 7 adds the stock ledger, and main version
   8 makes the activities that already exist start their ledger from their recorded participations. Applied
-  migrations are never edited: a fix is a new version. The
+  migrations are never edited: a fix is a new version. Development commits `2e3218d` and `b0933f7` had
+  other shard migrations at versions 8 to 11 (V9 `release_manual_orders_held_by_v8`, V10
+  `stale_hold_time` and V11 `bigint_strategy_id_held_paging` in `2e3218d`; in `b0933f7`, a changed V7, V8
+  `stale_hold_time` and V9 `bigint_strategy_id_held_paging`). A database migrated by either of them fails Flyway
+  validation against this sequence and has no upgrade path: recreate it, as those commits were never
+  released. The
   deployment uses four order tables per shard. A different shard layout requires a
   data migration.
 - Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`

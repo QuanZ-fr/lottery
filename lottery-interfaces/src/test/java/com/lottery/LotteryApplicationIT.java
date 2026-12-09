@@ -365,11 +365,18 @@ class LotteryApplicationIT {
         String prefix = "it-ledger-" + System.nanoTime() + "-";
         draw(prefix + 1, 300003L, "ledger-1");
         // As main version 8 leaves an activity of an earlier version: claimed count unknown, ledger not started.
+        // The first participation's claim is left unconfirmed, as by a process that stopped right after
+        // recording it: it must still count once, not twice.
         mainDb().update("UPDATE activity SET stock_claimed = 0, stock_ledger_ready = FALSE WHERE activity_id = 300003");
+        mainDb().update("UPDATE activity_stock_claim SET confirmed = FALSE WHERE activity_id = 300003");
 
         draw(prefix + 2, 300003L, "ledger-2");
         assertThat(claimed(300003)).isEqualTo(2);
         assertSoldOut(prefix + 3, 300003L);
+        assertThat(mainDb().queryForObject(
+                                "SELECT COUNT(*) FROM activity_stock_claim WHERE activity_id = 300003 AND NOT confirmed",
+                                Integer.class))
+                .isZero();
     }
 
     private void startActivity(long activityId, long strategyId, int stock) {
