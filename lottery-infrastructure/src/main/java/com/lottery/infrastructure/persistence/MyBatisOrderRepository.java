@@ -7,8 +7,11 @@ import com.lottery.domain.award.DeliveryResult;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.InvoiceState;
 import com.lottery.domain.award.OrderRepository;
+import com.lottery.domain.award.OrderView;
 import com.lottery.domain.award.UndeliveredInvoices;
 import com.lottery.domain.award.WinningOrder;
+import com.lottery.domain.shared.ErrorCode;
+import com.lottery.domain.shared.LotteryException;
 import com.lottery.infrastructure.persistence.mapper.OrderMapper;
 import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
 import com.lottery.infrastructure.persistence.row.NewOrderRow;
@@ -21,11 +24,15 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class MyBatisOrderRepository implements OrderRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(MyBatisOrderRepository.class);
 
     private final OrderMapper orders;
     private final ParticipationMapper participations;
@@ -105,6 +112,7 @@ public class MyBatisOrderRepository implements OrderRepository {
 
     @Override
     public void countResend(String userId, long orderId) {
+        // Also restarts the 30 minutes the consumer has before the order counts as undelivered again.
         shards.forUser(userId, status -> {
             orders.countResend(userId, orderId);
             return null;
@@ -120,12 +128,16 @@ public class MyBatisOrderRepository implements OrderRepository {
                 .all()
                 .forEach(location -> shards.in(location, status -> {
                     for (OrderRow row : orders.undeliveredInvoices(now)) {
+                        Optional<Invoice> invoice = invoiceOrHold(row);
+                        if (invoice.isEmpty()) {
+                            continue;
+                        }
                         if (row.deliveryResends() >= maxResends) {
                             orders.hold(row.userId(), row.orderId());
-                            held.add(row.toInvoice());
+                            held.add(invoice.get());
                         } else {
                             orders.claimResend(row.userId(), row.orderId());
-                            toResend.add(row.toInvoice());
+                            toResend.add(invoice.get());
                         }
                     }
                     return null;
@@ -138,28 +150,58 @@ public class MyBatisOrderRepository implements OrderRepository {
         LocalDateTime now = now();
         return shards.router()
                 .all()
-                .flatMap(location -> shards.in(location, status -> orders.pendingInvoices(now)).stream())
-                .map(OrderRow::toInvoice)
+                .flatMap(location -> shards
+                        .in(location, status -> orders.pendingInvoices(now).stream()
+                                .map(this::invoiceOrHold)
+                                .flatMap(Optional::stream)
+                                .toList())
+                        .stream())
                 .toList();
     }
 
     @Override
-    public List<Invoice> heldInvoices(int limit) {
+    public List<OrderView> heldOrders(long afterOrderId, int limit) {
+        // Each table returns its first rows after the cursor; the smallest ids overall are among them.
         return shards.router()
                 .all()
-                .flatMap(location -> shards.in(location, status -> orders.heldInvoices(limit)).stream())
+                .flatMap(location -> shards.in(location, status -> orders.heldOrders(afterOrderId, limit)).stream())
                 .sorted(Comparator.comparing(OrderRow::orderId))
                 .limit(limit)
-                .map(OrderRow::toInvoice)
+                .map(OrderRow::toView)
                 .toList();
+    }
+
+    @Override
+    public Optional<OrderView> findOrder(String userId, long orderId) {
+        return Optional.ofNullable(shards.forUser(userId, status -> orders.findOrder(userId, orderId)))
+                .map(OrderRow::toView);
     }
 
     @Override
     public Optional<Invoice> releaseHeld(String userId, long orderId) {
-        return Optional.ofNullable(shards.forUser(
-                        userId,
-                        status -> orders.releaseHeld(userId, orderId) == 1 ? orders.findOrder(userId, orderId) : null))
+        return Optional.ofNullable(shards.forUser(userId, status -> {
+                    OrderRow order = orders.findOrder(userId, orderId);
+                    if (order != null && !order.knownAwardType()) {
+                        throw new LotteryException(
+                                ErrorCode.INVALID_ORDER,
+                                "Order " + orderId + " has an unknown award type; correct it before releasing it");
+                    }
+                    return orders.releaseHeld(userId, orderId) == 1 ? order : null;
+                }))
                 .map(OrderRow::toInvoice);
+    }
+
+    /** The order as an invoice; an order this version cannot read is held for an operator instead. */
+    private Optional<Invoice> invoiceOrHold(OrderRow row) {
+        if (row.knownAwardType()) {
+            return Optional.of(row.toInvoice());
+        }
+        log.error(
+                "Order {} has unknown award type {}: held for an operator instead of sent",
+                row.orderId(),
+                row.awardType());
+        orders.hold(row.userId(), row.orderId());
+        return Optional.empty();
     }
 
     private LocalDateTime now() {

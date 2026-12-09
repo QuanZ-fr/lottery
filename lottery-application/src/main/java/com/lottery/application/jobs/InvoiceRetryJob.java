@@ -55,7 +55,20 @@ public class InvoiceRetryJob {
     @Scheduled(fixedDelayString = "${lottery.jobs.invoice-retry-delay:PT1M}")
     @SchedulerLock(name = "invoiceRetry", lockAtMostFor = "PT10M")
     public void resendInvoices() {
-        resend("unpublished", orders.pendingInvoices(), events::publishInvoice);
+        // Each part runs even if the other fails, so a shard or order in trouble does not stop all resends.
+        try {
+            resend("unpublished", orders.pendingInvoices(), events::publishInvoice);
+        } catch (RuntimeException e) {
+            log.error("Cannot resend unpublished invoices", e);
+        }
+        try {
+            resendUndelivered();
+        } catch (RuntimeException e) {
+            log.error("Cannot resend undelivered invoices", e);
+        }
+    }
+
+    private void resendUndelivered() {
         UndeliveredInvoices undelivered = orders.claimUndeliveredInvoices(maxResends);
         resend("undelivered", undelivered.toResend(), events::resendInvoice);
         if (!undelivered.held().isEmpty()) {

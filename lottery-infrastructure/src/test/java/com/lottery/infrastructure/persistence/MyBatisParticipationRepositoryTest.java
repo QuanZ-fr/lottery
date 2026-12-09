@@ -14,6 +14,7 @@ import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
 import com.lottery.infrastructure.sharding.HashShardRouter;
 import com.lottery.infrastructure.sharding.ShardRoutingDataSource;
 import com.lottery.infrastructure.sharding.ShardTransactions;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -44,7 +45,8 @@ class MyBatisParticipationRepositoryTest {
         for (EmbeddedDatabase shard : List.of(first, second)) {
             new ResourceDatabasePopulator(
                             new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
-                            new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"))
+                            new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"),
+                            new ClassPathResource("db/migration/shard/V10__stale_hold_time.sql"))
                     .execute(shard);
             JdbcTemplate jdbc = new JdbcTemplate(shard);
             jdbc.execute("""
@@ -144,6 +146,23 @@ class MyBatisParticipationRepositoryTest {
         assertThat(participations.stockUsage(ACTIVITY).used()).isEqualTo(2);
         assertThatThrownBy(() -> participations.record(take(5, FIRST_USER, ACTIVITY, 3, null)))
                 .isInstanceOf(LotteryException.class);
+    }
+
+    @Test
+    void staleHoldsAreTheOpenOnesOlderThanTheThreshold() {
+        participations.holdStock(FIRST_USER, ACTIVITY, 1);
+        participations.holdStock(SECOND_USER, ACTIVITY, 2);
+        participations.holdStock(SECOND_USER, ACTIVITY, 3);
+        assertThat(participations.settleExpiredStock(SECOND_USER, 3)).isFalse();
+        assertThat(participations.staleHolds(ACTIVITY, Duration.ofMinutes(10))).isEmpty();
+
+        for (EmbeddedDatabase shard : List.of(first, second)) {
+            new JdbcTemplate(shard)
+                    .update(
+                            "UPDATE participation_stock_guard SET create_time = TIMESTAMPADD(MINUTE, -11, CURRENT_TIMESTAMP(3))");
+        }
+        assertThat(participations.staleHolds(ACTIVITY, Duration.ofMinutes(10)))
+                .containsExactlyInAnyOrder(new TakeRef(FIRST_USER, 1), new TakeRef(SECOND_USER, 2));
     }
 
     private NewTake take(long takeId, String user, long activityId, int sequence, String requestKey) {

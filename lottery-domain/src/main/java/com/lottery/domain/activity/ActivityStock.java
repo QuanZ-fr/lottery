@@ -3,6 +3,7 @@ package com.lottery.domain.activity;
 import java.time.Instant;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 
 /**
  * Live participation counter of each activity, shared by all instances. It alone decides whether an activity is
@@ -28,6 +29,12 @@ public interface ActivityStock {
 
     /** Units still in flight that were taken before {@code before}. */
     List<TakeRef> inFlightSince(long activityId, Instant before);
+
+    /** Units the counter counts as used, or empty if it has no counter for the activity. */
+    OptionalLong counted(long activityId);
+
+    /** Drops the activity's counter, found stale; the next take rebuilds it from the user databases. */
+    void discardCounter(long activityId);
 
     /** Identifies a participation: its user (who decides the shard) and its take id. */
     record TakeRef(String userId, long takeId) {}

@@ -3,6 +3,7 @@ package com.lottery.application.award;
 import com.lottery.application.messaging.LotteryEventPublisher;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.OrderRepository;
+import com.lottery.domain.award.OrderView;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import java.util.List;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 public class OrderAdminService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderAdminService.class);
-    private static final int MAX_LISTED = 100;
 
     private final OrderRepository orders;
     private final LotteryEventPublisher events;
@@ -28,9 +28,14 @@ public class OrderAdminService {
         this.events = events;
     }
 
-    /** At most 100 held orders, in id order. */
-    public List<Invoice> held() {
-        return orders.heldInvoices(MAX_LISTED);
+    /** Held orders with an id above {@code afterOrderId}, in id order: pass the last id seen for the next page. */
+    public List<OrderView> held(long afterOrderId, int size) {
+        return orders.heldOrders(afterOrderId, size);
+    }
+
+    public OrderView find(String userId, long orderId) {
+        return orders.findOrder(userId, orderId)
+                .orElseThrow(() -> new LotteryException(ErrorCode.ORDER_NOT_FOUND, "The user has no order " + orderId));
     }
 
     public void release(String userId, long orderId, String operator) {

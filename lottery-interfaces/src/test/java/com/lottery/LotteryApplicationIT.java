@@ -58,6 +58,8 @@ class LotteryApplicationIT {
 
     private static final String LEGACY_USER = "it-legacy-member";
     private static final long LEGACY_ORDER = 987654321;
+    private static final long LEGACY_MANUAL_ORDER = 987654322;
+    private static final long RELEASED_MANUAL_ORDER = 987654323;
 
     @Container
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
@@ -163,7 +165,14 @@ class LotteryApplicationIT {
         }
     }
 
-    private static void seedLegacyOrder() {
+    private static boolean legacyOrdersSeeded;
+
+    /** Spring can evaluate the dynamic properties more than once; the old schema is seeded only the first time. */
+    private static synchronized void seedLegacyOrder() {
+        if (legacyOrdersSeeded) {
+            return;
+        }
+        legacyOrdersSeeded = true;
         var location = new HashShardRouter(2, 4).locate(LEGACY_USER);
         String shard = "lottery_%02d".formatted(location.database());
         var dataSource = new DriverManagerDataSource(jdbcUrl(shard), "lottery", "lottery");
@@ -180,6 +189,40 @@ class LotteryApplicationIT {
                     (u_id, order_id, grant_state, award_id, award_type, award_name, award_content, uuid, mq_state)
                 VALUES (?, ?, 0, 'legacy-coupon', 3, 'Coupon', 'SKU-1', ?, 1)
                 """.formatted(location.tableSuffix()), LEGACY_USER, LEGACY_ORDER, LEGACY_USER);
+        // A manual grant from before version 7, never seen by an operator.
+        new JdbcTemplate(dataSource).update("""
+                INSERT INTO user_strategy_export_%s
+                    (u_id, order_id, grant_type, grant_state, award_id, award_type, uuid, mq_state, create_time)
+                VALUES (?, ?, 3, 0, 'legacy-coupon', 3, 'legacy-manual', 0, TIMESTAMPADD(DAY, -1, NOW(3)))
+                """.formatted(location.tableSuffix()), LEGACY_USER, LEGACY_MANUAL_ORDER);
+
+        // Version 7 created manual grants held; this one was released by an operator before version 8.
+        Flyway.configure()
+                .dataSource(dataSource)
+                .locations("classpath:db/migration/shard")
+                .target("7")
+                .load()
+                .migrate();
+        new JdbcTemplate(dataSource).update("""
+                INSERT INTO user_strategy_export_%s
+                    (user_id, order_id, grant_type, grant_state, award_id, award_type, uuid, mq_state)
+                VALUES (?, ?, 3, 0, 'legacy-coupon', 3, 'released-manual', 0)
+                """.formatted(location.tableSuffix()), LEGACY_USER, RELEASED_MANUAL_ORDER);
+    }
+
+    @Test
+    void upgradeHoldsOldManualGrantsButKeepsThoseAnOperatorReleased() {
+        var location = new HashShardRouter(2, 4).locate(LEGACY_USER);
+        JdbcTemplate shard = new JdbcTemplate(new DriverManagerDataSource(
+                jdbcUrl("lottery_%02d".formatted(location.database())), "lottery", "lottery"));
+        String grantState =
+                "SELECT grant_state FROM user_strategy_export_%s WHERE order_id = ?".formatted(location.tableSuffix());
+
+        assertThat(shard.queryForObject(grantState, Integer.class, LEGACY_MANUAL_ORDER))
+                .isEqualTo(2);
+        // Waiting or, if the retry job got to it already, delivered: anything but held.
+        assertThat(shard.queryForObject(grantState, Integer.class, RELEASED_MANUAL_ORDER))
+                .isIn(0, 1);
     }
 
     private static void awaitCommittedOffset(TopicPartition partition, long expectedOffset) throws Exception {
@@ -212,6 +255,7 @@ class LotteryApplicationIT {
         awaitDelivered(user);
     }
 
+    /** The strategy id is above 2^31: ids are 64-bit in every table. */
     @Test
     void activityCreatedThroughTheAdminApiCanBeDrawnOnceStarted() {
         String admin = TestTokens.withRoles("nora", "lottery-admin");
@@ -222,7 +266,7 @@ class LotteryApplicationIT {
                   "beginTime": "%s", "endTime": "%s",
                   "stock": 10, "participationsPerUser": 1,
                   "awards": [{"awardId": "L-1", "type": "COUPON", "name": "Voucher", "content": "5 EUR"}],
-                  "strategy": {"strategyId": 30001, "mode": "SINGLE",
+                  "strategy": {"strategyId": 2147483648, "mode": "SINGLE",
                                "awards": [{"awardId": "L-1", "count": 10, "rate": 1}]}
                 }
                 """.formatted(now.minusHours(1), now.plusDays(1));

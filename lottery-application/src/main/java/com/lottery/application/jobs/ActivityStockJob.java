@@ -55,6 +55,19 @@ public class ActivityStockJob {
                         activity.activityId(),
                         result.givenBack());
             }
+            if (result.holdsReleased() > 0) {
+                log.warn(
+                        "Activity {}: {} stock holds left by a stopped request were released",
+                        activity.activityId(),
+                        result.holdsReleased());
+            }
+            if (result.counterDiscarded()) {
+                metrics.stockCounterDiscarded();
+                log.error(
+                        "Activity {}: the stock counter counted fewer units than the recorded participations"
+                                + " (Redis failover or restore?); dropped, the next draw rebuilds it",
+                        activity.activityId());
+            }
         } catch (RuntimeException failure) {
             log.error("Cannot reconcile the stock of activity {}", activity.activityId(), failure);
         }

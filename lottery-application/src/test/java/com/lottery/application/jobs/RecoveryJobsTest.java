@@ -54,4 +54,17 @@ class RecoveryJobsTest {
         verify(metrics).invoicesRetried("undelivered", 1);
         verify(metrics).invoicesHeld(1);
     }
+
+    @Test
+    void undeliveredInvoicesAreStillResentWhenTheUnpublishedOnesCannotBeRead() {
+        OrderRepository orders = mock(OrderRepository.class);
+        LotteryEventPublisher events = mock(LotteryEventPublisher.class);
+        Invoice deadLettered = new Invoice(2L, "bob", "voucher", AwardType.COUPON, "Coupon", "");
+        when(orders.pendingInvoices()).thenThrow(new IllegalStateException("Shard unavailable"));
+        when(orders.claimUndeliveredInvoices(5)).thenReturn(new UndeliveredInvoices(List.of(deadLettered), List.of()));
+
+        new InvoiceRetryJob(orders, events, mock(LotteryMetrics.class), 5).resendInvoices();
+
+        verify(events).resendInvoice(deadLettered);
+    }
 }

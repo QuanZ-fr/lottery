@@ -31,7 +31,11 @@ public interface OrderRepository {
     /** Records the outcome of publishing the invoice. A published invoice is never marked failed afterwards. */
     void markInvoice(String userId, long orderId, InvoiceState state);
 
-    /** Due orders whose invoice failed or was never published, from every shard. Held orders are left out. */
+    /**
+     * Due orders whose invoice failed or was never published, from every shard. Held orders are left out. An
+     * order that cannot be read as an invoice (an award type this version does not know) is held instead, so
+     * that it does not stop the others.
+     */
     List<Invoice> pendingInvoices();
 
     /**
@@ -42,18 +46,23 @@ public interface OrderRepository {
     UndeliveredInvoices claimUndeliveredInvoices(int maxResends);
 
     /**
-     * Counts one more resend of the order's invoice, once Kafka has acknowledged it. A resend refused before
-     * reaching Kafka (send queue full, Kafka down) is not counted: it says nothing about the delivery itself.
+     * Counts one more resend of the order's invoice, once Kafka has acknowledged it, and gives the consumer the
+     * full delay from now. A resend refused before reaching Kafka (send queue full, Kafka down) is not counted:
+     * it says nothing about the delivery itself.
      */
     void countResend(String userId, long orderId);
 
-    /** Orders held for an operator, in order id order, from every shard. */
-    List<Invoice> heldInvoices(int limit);
+    /** Orders held for an operator with an id above {@code afterOrderId}, in id order, from every shard. */
+    List<OrderView> heldOrders(long afterOrderId, int limit);
+
+    Optional<OrderView> findOrder(String userId, long orderId);
 
     /**
      * Gives a held order back to automatic delivery, with its resends counted from zero.
      *
      * @return its invoice, to publish, or empty if the user has no such order held
+     * @throws com.lottery.domain.shared.LotteryException {@code INVALID_ORDER} if its award type is unknown: the
+     *     order has to be corrected first
      */
     Optional<Invoice> releaseHeld(String userId, long orderId);
 }

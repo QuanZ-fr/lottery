@@ -1,5 +1,8 @@
 package com.lottery.domain.activity;
 
+import com.lottery.domain.activity.ActivityStock.TakeRef;
+import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 
@@ -23,6 +26,12 @@ public interface ParticipationRepository {
 
     /** Removes the hold of a take that got no stock unit. A hold that recovery already released is kept. */
     void dropStockHold(String userId, long takeId);
+
+    /**
+     * Holds of the activity older than {@code olderThan}, from every shard, that recovery has not released: the
+     * request stopped, possibly before Redis counted its unit.
+     */
+    List<TakeRef> staleHolds(long activityId, Duration olderThan);
 
     /**
      * Recorded participations and unrecorded holds of the activity, across the shards. Each shard is read from

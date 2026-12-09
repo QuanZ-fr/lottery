@@ -38,7 +38,7 @@ public record CreateActivityRequest(
         @NotNull OffsetDateTime endTime,
         @NotNull @Positive Integer stock,
         @NotNull @Positive Integer participationsPerUser,
-        @NotEmpty @Size(max = 50) List<@Valid AwardRequest> awards,
+        @NotEmpty @Size(max = 50) List<@NotNull @Valid AwardRequest> awards,
         @NotNull @Valid StrategyRequest strategy) {
 
     public record AwardRequest(
@@ -51,7 +51,7 @@ public record CreateActivityRequest(
             @NotNull @Positive Long strategyId,
             @Size(max = 128) String description,
             @NotNull StrategyMode mode,
-            @NotEmpty @Size(max = 50) List<@Valid StrategyAwardRequest> awards) {}
+            @NotEmpty @Size(max = 50) List<@NotNull @Valid StrategyAwardRequest> awards) {}
 
     /** @param rate probability of the award, between 0 and 1 with up to six decimals */
     public record StrategyAwardRequest(

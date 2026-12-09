@@ -82,6 +82,10 @@ lottery:
     reconcile-delay: PT1M
     # Give normal requests time to record a participation before recovery can close it.
     stale-after: PT10M
+    # Replicas that must acknowledge a taken unit before it is granted. Set it to the number of Redis replicas,
+    # so that a failover cannot lose granted units; 0 with a single Redis.
+    min-replica-acks: ${LOTTERY_STOCK_MIN_REPLICA_ACKS:0}
+    replica-ack-timeout: 100ms
   award:
     type-format: ${LOTTERY_AWARD_TYPE_FORMAT:NAME}
     provider-url: ${LOTTERY_AWARD_PROVIDER_URL:}

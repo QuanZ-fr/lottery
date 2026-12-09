@@ -27,6 +27,7 @@ import com.lottery.domain.award.DeliveryResult;
 import com.lottery.domain.award.GrantState;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.InvoiceState;
+import com.lottery.domain.award.OrderView;
 import com.lottery.domain.award.PrizeFulfillment;
 import com.lottery.domain.award.UndeliveredInvoices;
 import com.lottery.domain.award.WinningOrder;
@@ -57,6 +58,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -121,7 +123,8 @@ class DrawReliabilityTest {
 
         new ResourceDatabasePopulator(
                         new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
-                        new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"))
+                        new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"),
+                        new ClassPathResource("db/migration/shard/V10__stale_hold_time.sql"))
                 .execute(userDatabase);
         userDb.execute(
                 "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
@@ -165,7 +168,7 @@ class DrawReliabilityTest {
     void sameTakeReservesStockOnlyOnceEvenWhenRequestedConcurrently() throws Exception {
         AtomicInteger selections = new AtomicInteger();
         Callable<Long> request = () -> reservations
-                .reserve(7, USER, STRATEGY, () -> {
+                .reserve(7, USER, STRATEGY, soldOut -> {
                     selections.incrementAndGet();
                     return Optional.of(AWARD);
                 })
@@ -175,6 +178,24 @@ class DrawReliabilityTest {
         assertThat(reservationFor(7).id()).isEqualTo(first);
         assertThat(selections).hasValue(1);
         assertThat(stock()).isEqualTo(1);
+    }
+
+    @Test
+    void anAwardThatRanOutBeforeItsStockWasTakenIsDrawnAgain() {
+        mainDb.update("UPDATE strategy_detail SET award_surplus_count = 0");
+        mainDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, "voucher", 1);
+        List<Set<String>> calls = new java.util.ArrayList<>();
+
+        DrawReservation reservation = reservations.reserve(7, USER, STRATEGY, soldOut -> {
+            calls.add(soldOut);
+            return Optional.of(soldOut.contains(AWARD) ? "voucher" : AWARD);
+        });
+
+        assertThat(reservation.awardId()).isEqualTo("voucher");
+        assertThat(calls).containsExactly(Set.of(), Set.of(AWARD));
+        assertThat(mainDb.queryForObject(
+                        "SELECT award_surplus_count FROM strategy_detail WHERE award_id = 'voucher'", Integer.class))
+                .isZero();
     }
 
     @Test
@@ -205,7 +226,7 @@ class DrawReliabilityTest {
         ActivityParticipation participation = mock(ActivityParticipation.class);
         when(participation.join(USER, ACTIVITY, null)).thenReturn(new Participation.Resumed(7L, STRATEGY));
         PrizeDraw prizeDraw = mock(PrizeDraw.class);
-        when(prizeDraw.selectAward(STRATEGY)).thenReturn(Optional.of(AWARD));
+        when(prizeDraw.selectAward(STRATEGY, Set.of())).thenReturn(Optional.of(AWARD));
         when(prizeDraw.strategy(STRATEGY)).thenReturn(STRATEGY_CONFIG);
         StrategyRepository strategies = mock(StrategyRepository.class);
         when(strategies.findAward(AWARD)).thenReturn(Optional.of(COUPON));
@@ -400,14 +421,14 @@ class DrawReliabilityTest {
         // Held: no automatic resend, and a late message delivers nothing.
         publishedLongAgo();
         assertThat(orders.claimUndeliveredInvoices(2).held()).isEmpty();
-        assertThat(orders.heldInvoices(10)).extracting(Invoice::orderId).containsExactly(100L);
+        assertThat(orders.heldOrders(0, 10)).extracting(OrderView::orderId).containsExactly(100L);
         assertThat(orders.deliverOnce(USER, 100, AWARD, delivery::deliver).status())
                 .isEqualTo(DeliveryResult.Status.NOT_DUE);
         verifyNoInteractions(provider);
 
         assertThat(orders.releaseHeld(USER, 100)).map(Invoice::orderId).contains(100L);
         assertThat(orders.releaseHeld(USER, 100)).isEmpty();
-        assertThat(orders.heldInvoices(10)).isEmpty();
+        assertThat(orders.heldOrders(0, 10)).isEmpty();
         assertThat(userDb.queryForObject("SELECT delivery_resends FROM user_strategy_export_000", Integer.class))
                 .isZero();
         assertThat(orders.deliverOnce(USER, 100, AWARD, delivery::deliver).status())
@@ -427,7 +448,9 @@ class DrawReliabilityTest {
         userDb.update("UPDATE user_strategy_export_000 SET create_time = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP)");
 
         assertThat(orders.pendingInvoices()).isEmpty();
-        assertThat(orders.heldInvoices(10)).extracting(Invoice::orderId).containsExactly(101L);
+        assertThat(orders.heldOrders(0, 10)).extracting(OrderView::orderId).containsExactly(101L);
+        assertThat(orders.heldOrders(101, 10)).isEmpty();
+        assertThat(orders.findOrder(USER, 101)).map(OrderView::grantState).contains(GrantState.HELD);
         PrizeFulfillment provider = mock(PrizeFulfillment.class);
         assertThat(orders.deliverOnce(USER, 100, AWARD, new AwardDelivery(provider)::deliver)
                         .status())
@@ -436,6 +459,39 @@ class DrawReliabilityTest {
 
         userDb.update("UPDATE user_strategy_export_000 SET grant_date = ? WHERE order_id = 100", tomorrow.minusDays(2));
         assertThat(orders.pendingInvoices()).extracting(Invoice::orderId).containsExactly(100L);
+    }
+
+    @Test
+    void anOrderWithAnUnknownAwardTypeIsHeldWithoutStoppingTheOthers() {
+        insertTake(7);
+        insertTake(8);
+        assertThat(recordOrder(7, 100)).isTrue();
+        assertThat(recordOrder(8, 101)).isTrue();
+        userDb.update("UPDATE user_strategy_export_000 SET award_type = 99 WHERE order_id = 100");
+        userDb.update("UPDATE user_strategy_export_000 SET create_time = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP)");
+
+        assertThat(orders.pendingInvoices()).extracting(Invoice::orderId).containsExactly(101L);
+        assertThat(orders.heldOrders(0, 10)).singleElement().satisfies(order -> assertThat(order.awardType())
+                .isEqualTo("UNKNOWN(99)"));
+        assertThatThrownBy(() -> orders.releaseHeld(USER, 100))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_ORDER));
+    }
+
+    @Test
+    void aLateKafkaAcknowledgementGivesTheConsumerTheFullDelayAgain() {
+        insertTake(7);
+        assertThat(recordOrder(7, 100)).isTrue();
+        publishedLongAgo();
+        assertThat(orders.claimUndeliveredInvoices(1).toResend()).hasSize(1);
+
+        // The resend waited in the send queue for over 30 minutes before Kafka acknowledged it.
+        userDb.update("UPDATE user_strategy_export_000 SET update_time = TIMESTAMPADD(MINUTE, -31, CURRENT_TIMESTAMP)");
+        orders.countResend(USER, 100);
+
+        UndeliveredInvoices next = orders.claimUndeliveredInvoices(1);
+        assertThat(next.toResend()).isEmpty();
+        assertThat(next.held()).isEmpty();
     }
 
     private static Strategy granted(GrantType grantType, LocalDateTime grantDate) {
@@ -469,7 +525,7 @@ class DrawReliabilityTest {
     }
 
     private DrawReservation reservationFor(long takeId) {
-        return reservations.reserve(takeId, USER, STRATEGY, () -> Optional.of(AWARD));
+        return reservations.reserve(takeId, USER, STRATEGY, soldOut -> Optional.of(AWARD));
     }
 
     private void insertTake(long takeId) {

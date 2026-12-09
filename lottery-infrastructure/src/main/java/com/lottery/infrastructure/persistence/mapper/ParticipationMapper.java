@@ -24,6 +24,9 @@ public interface ParticipationMapper {
 
     List<StockHoldRow> heldTakes(@Param("activityId") long activityId);
 
+    List<StockHoldRow> staleHolds(
+            @Param("activityId") long activityId, @Param("olderThanSeconds") long olderThanSeconds);
+
     void lockStockTake(@Param("userId") String userId, @Param("takeId") long takeId);
 
     boolean stockTakeReleased(@Param("userId") String userId, @Param("takeId") long takeId);

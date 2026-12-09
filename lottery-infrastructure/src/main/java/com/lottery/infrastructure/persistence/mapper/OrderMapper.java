@@ -35,7 +35,7 @@ public interface OrderMapper {
 
     void hold(@Param("userId") String userId, @Param("orderId") long orderId);
 
-    List<OrderRow> heldInvoices(@Param("limit") int limit);
+    List<OrderRow> heldOrders(@Param("afterOrderId") long afterOrderId, @Param("limit") int limit);
 
     int releaseHeld(@Param("userId") String userId, @Param("orderId") long orderId);
 

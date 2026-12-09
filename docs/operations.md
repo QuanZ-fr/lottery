@@ -37,9 +37,17 @@ Keep the management listener reachable by probes and monitoring on the internal 
 ## Held orders
 
 Alert on increases of `lottery.invoices.held`: each one is a won prize that will not be delivered without an
-operator. List them with `GET /api/v1/admin/orders/held`, fix the cause (provider configuration, retired
-award), then release each one with `POST /api/v1/admin/orders/release`. Manual-grant orders show up in the
-same list.
+operator. List them with `GET /api/v1/admin/orders/held?size=50`, and pass the page's `nextAfter` as
+`after` for the next page (`nextAfter` is null on the last one). Look up one order with
+`GET /api/v1/admin/orders/{orderId}?userId=...`. Fix the cause (provider configuration, retired award), then
+release each one with `POST /api/v1/admin/orders/release`. Manual-grant orders show up in the same list. An
+order shown with an `UNKNOWN(...)` award type cannot be released until its type is corrected in the database.
+
+## Stock counter alerts
+
+Alert on any increase of `lottery.stock.counter.discarded`: Redis lost writes it had acknowledged, usually a
+failover to a replica that was behind. The counter was rebuilt, but units may have been sold twice in the
+minute before. With replicas, set `LOTTERY_STOCK_MIN_REPLICA_ACKS` to their number so this cannot happen.
 
 ## Upgrading an existing deployment
 

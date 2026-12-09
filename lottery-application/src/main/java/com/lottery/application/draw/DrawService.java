@@ -114,8 +114,8 @@ public class DrawService {
 
     private DrawOutcome drawTake(String userId, long activityId, Participation taken, boolean mayRetry) {
         long strategyId = taken.strategyId();
-        DrawReservation reservation =
-                reservations.reserve(taken.takeId(), userId, strategyId, () -> prizeDraw.selectAward(strategyId));
+        DrawReservation reservation = reservations.reserve(
+                taken.takeId(), userId, strategyId, soldOut -> prizeDraw.selectAward(strategyId, soldOut));
         Optional<WinningOrder> order = reservation.won()
                 ? Optional.of(winningOrder(userId, activityId, taken, reservation))
                 : Optional.empty();

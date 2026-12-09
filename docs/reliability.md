@@ -37,6 +37,23 @@ activity can sell less than its stock for up to the threshold; it never sells mo
 AOF so that rebuilds stay rare. Keep the stale threshold above normal request latency to avoid cancelling
 legitimately slow requests.
 
+A request that stops after writing its hold but before Redis counts its unit leaves a hold that no pending
+unit points to. The stock job also lists holds older than the threshold from the shards and releases them
+under the same lock, so a later rebuild does not count them as used.
+
+A counter that survives with old data is harder to see than one that is lost. With Redis replication, a
+failover can promote a replica that missed the last takes, and that counter would grant those units again.
+Set `lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to the number of replicas: each take
+then waits (`WAIT`, `lottery.stock.replica-ack-timeout`, 100 ms by default) until the replicas have the unit,
+and a unit they did not acknowledge in time is given back and the request fails instead of winning. WAIT
+covers the writes of one connection, so it runs right after the take on the same connection; with Lettuce's
+shared connection, other Redis commands of the instance wait behind it for one replication round trip. As a
+second line, the stock job reads the recorded participations and then the counter: a healthy counter can
+never count fewer. If it does, the job drops it, logs an error and counts `lottery.stock.counter.discarded`
+(alert on any), and the next take rebuilds it. That check finds an old counter within one job run; it does
+not stop a sale in between, which only the replica acknowledgements prevent. A single Redis with AOF needs
+neither.
+
 ## Draw and prize stock
 
 Prize inventory and reservations use the main database. Winning orders and participations use the user's
@@ -99,7 +116,13 @@ it never reached the consumer. Held orders are not
 resent automatically. The job logs each one and counts it in `lottery.invoices.held`; alert when that counter
 grows. `GET /api/v1/admin/orders/held` lists them. Once the cause is fixed,
 `POST /api/v1/admin/orders/release` with `userId` and `orderId` publishes the order again with a fresh
-resend count.
+resend count. The 30 minutes before a resend start when Kafka acknowledges the previous send, not when the
+job queued it, so a send that waited in the queue still gives the consumer its full delay.
+
+An order this version cannot read, for example one with an award type it does not know, is held with an
+error in the log instead of stopping the job for every other order. It shows in the held list with its raw
+type (`UNKNOWN(99)`) and cannot be released until the type is corrected in the database. The job also runs
+its unpublished and undelivered parts independently, so a failure in one does not stop the other.
 
 The HTTP provider receives `orderId` as a string, plus `userId`, `awardId`, `awardType` and
 `awardContent`. The award type defaults to names such as `COUPON`. Set `LOTTERY_AWARD_TYPE_FORMAT=CODE`
@@ -114,7 +137,11 @@ delivery and the local database transaction does not commit.
 - Pause draws and stop the old instances before starting the new version. Old writers lack the stock guard.
   Flyway applies main and shard migrations separately, including the main ID sequence and the shard stock
   guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. Version 8
-  holds undelivered manual-grant orders written by earlier versions, so that they still need an operator. The
+  holds undelivered manual-grant orders written by earlier versions, so that they still need an operator.
+  Version 9 gives back to delivery the manual-grant orders that version 8 held again although an operator had
+  released them under version 7 (created after version 7 and updated during version 8's run, as Flyway
+  recorded it). Version 10 dates the stock holds so stale ones can be found, and version 11 widens
+  `strategy_id` to 64 bits and indexes held orders by id. Main version 6 widens `rule_tree_node.tree_id`. The
   deployment uses four order tables per shard. A different shard layout requires a
   data migration.
 - Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`
