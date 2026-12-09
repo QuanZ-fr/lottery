@@ -49,8 +49,17 @@ public class LotteryEventPublisher {
     }
 
     public void publishInvoice(Invoice invoice) {
+        submitInvoice(invoice, false);
+    }
+
+    /** Sends again the invoice of an order not delivered yet; the resend is counted once Kafka has it. */
+    public void resendInvoice(Invoice invoice) {
+        submitInvoice(invoice, true);
+    }
+
+    private void submitInvoice(Invoice invoice, boolean resend) {
         try {
-            sends.execute(() -> sendInvoice(invoice));
+            sends.execute(() -> sendInvoice(invoice, resend));
         } catch (RejectedExecutionException full) {
             // Not marked failed: that would be one more write on the request thread. The order stays unpublished.
             metrics.invoiceSent(false);
@@ -67,7 +76,7 @@ public class LotteryEventPublisher {
         }
     }
 
-    private void sendInvoice(Invoice invoice) {
+    private void sendInvoice(Invoice invoice, boolean resend) {
         try {
             // Keyed by order id: every retry of one order lands on the same partition, in order.
             kafka.send(Topics.INVOICES, String.valueOf(invoice.orderId()), json.write(invoice))
@@ -75,6 +84,9 @@ public class LotteryEventPublisher {
                         if (failure == null) {
                             metrics.invoiceSent(true);
                             mark(invoice, InvoiceState.PUBLISHED);
+                            if (resend) {
+                                countResend(invoice);
+                            }
                         } else {
                             failed(invoice, failure);
                         }
@@ -100,6 +112,15 @@ public class LotteryEventPublisher {
         metrics.invoiceSent(false);
         log.warn("Cannot publish invoice of order {}", invoice.orderId(), failure);
         mark(invoice, InvoiceState.FAILED);
+    }
+
+    private void countResend(Invoice invoice) {
+        try {
+            orders.countResend(invoice.userId(), invoice.orderId());
+        } catch (RuntimeException failure) {
+            // One resend not counted: the order is only held a cycle later.
+            log.warn("Cannot count the resend of order {}", invoice.orderId(), failure);
+        }
     }
 
     private void mark(Invoice invoice, InvoiceState state) {

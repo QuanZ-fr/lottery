@@ -6,6 +6,7 @@ import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.OrderRepository;
 import com.lottery.domain.award.UndeliveredInvoices;
 import java.util.List;
+import java.util.function.Consumer;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +24,8 @@ import org.springframework.stereotype.Component;
  *       so sending again is safe; dead-letter messages never need to be replayed by hand.
  * </ul>
  *
- * <p>An order resent {@code lottery.delivery.max-resends} times without success is not retried forever: it is
+ * <p>An order whose invoice reached Kafka again {@code lottery.delivery.max-resends} times without being
+ * delivered is not retried forever (resends refused before reaching Kafka do not count): it is
  * held for an operator (for example the provider dropped the award), counted in {@code lottery.invoices.held},
  * and released through the admin API once fixed. Scheduled and manual grants are only sent when due.
  *
@@ -53,9 +55,9 @@ public class InvoiceRetryJob {
     @Scheduled(fixedDelayString = "${lottery.jobs.invoice-retry-delay:PT1M}")
     @SchedulerLock(name = "invoiceRetry", lockAtMostFor = "PT10M")
     public void resendInvoices() {
-        resend("unpublished", orders.pendingInvoices());
+        resend("unpublished", orders.pendingInvoices(), events::publishInvoice);
         UndeliveredInvoices undelivered = orders.claimUndeliveredInvoices(maxResends);
-        resend("undelivered", undelivered.toResend());
+        resend("undelivered", undelivered.toResend(), events::resendInvoice);
         if (!undelivered.held().isEmpty()) {
             metrics.invoicesHeld(undelivered.held().size());
             undelivered
@@ -67,11 +69,11 @@ public class InvoiceRetryJob {
         }
     }
 
-    private void resend(String reason, List<Invoice> invoices) {
+    private void resend(String reason, List<Invoice> invoices, Consumer<Invoice> send) {
         if (invoices.isEmpty()) {
             return;
         }
-        invoices.forEach(events::publishInvoice);
+        invoices.forEach(send);
         metrics.invoicesRetried(reason, invoices.size());
         log.info("Sending {} {} invoices again", invoices.size(), reason);
     }

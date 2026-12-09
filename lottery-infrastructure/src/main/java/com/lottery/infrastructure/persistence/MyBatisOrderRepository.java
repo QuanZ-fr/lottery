@@ -104,6 +104,14 @@ public class MyBatisOrderRepository implements OrderRepository {
     }
 
     @Override
+    public void countResend(String userId, long orderId) {
+        shards.forUser(userId, status -> {
+            orders.countResend(userId, orderId);
+            return null;
+        });
+    }
+
+    @Override
     public UndeliveredInvoices claimUndeliveredInvoices(int maxResends) {
         List<Invoice> toResend = new ArrayList<>();
         List<Invoice> held = new ArrayList<>();
@@ -116,7 +124,7 @@ public class MyBatisOrderRepository implements OrderRepository {
                             orders.hold(row.userId(), row.orderId());
                             held.add(row.toInvoice());
                         } else {
-                            orders.markResent(row.userId(), row.orderId());
+                            orders.claimResend(row.userId(), row.orderId());
                             toResend.add(row.toInvoice());
                         }
                     }

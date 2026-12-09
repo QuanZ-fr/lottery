@@ -29,7 +29,9 @@ public interface OrderMapper {
 
     List<OrderRow> undeliveredInvoices(@Param("now") LocalDateTime now);
 
-    void markResent(@Param("userId") String userId, @Param("orderId") long orderId);
+    void claimResend(@Param("userId") String userId, @Param("orderId") long orderId);
+
+    void countResend(@Param("userId") String userId, @Param("orderId") long orderId);
 
     void hold(@Param("userId") String userId, @Param("orderId") long orderId);
 

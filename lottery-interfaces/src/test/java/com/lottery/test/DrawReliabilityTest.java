@@ -386,6 +386,10 @@ class DrawReliabilityTest {
             assertThat(orders.claimUndeliveredInvoices(2).toResend())
                     .extracting(Invoice::orderId)
                     .containsExactly(100L);
+            // Only resends that Kafka acknowledged count: a claim alone does not use one up.
+            publishedLongAgo();
+            assertThat(orders.claimUndeliveredInvoices(2).held()).isEmpty();
+            orders.countResend(USER, 100);
         }
         publishedLongAgo();
         UndeliveredInvoices givenUp = orders.claimUndeliveredInvoices(2);

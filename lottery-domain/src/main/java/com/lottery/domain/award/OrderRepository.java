@@ -36,10 +36,16 @@ public interface OrderRepository {
 
     /**
      * Due orders published long ago but still not delivered, from every shard: the consumer gave up on them (dead
-     * letter) or the message was lost. Each one is marked as resent now, so it comes back only after the same
-     * delay. An order already resent {@code maxResends} times is held for an operator instead.
+     * letter) or the message was lost. Each one is claimed now, so it comes back only after the same delay. An
+     * order whose invoice already reached Kafka again {@code maxResends} times is held for an operator instead.
      */
     UndeliveredInvoices claimUndeliveredInvoices(int maxResends);
+
+    /**
+     * Counts one more resend of the order's invoice, once Kafka has acknowledged it. A resend refused before
+     * reaching Kafka (send queue full, Kafka down) is not counted: it says nothing about the delivery itself.
+     */
+    void countResend(String userId, long orderId);
 
     /** Orders held for an operator, in order id order, from every shard. */
     List<Invoice> heldInvoices(int limit);

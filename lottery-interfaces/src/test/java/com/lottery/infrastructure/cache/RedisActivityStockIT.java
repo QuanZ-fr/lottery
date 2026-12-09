@@ -45,7 +45,10 @@ class RedisActivityStockIT {
         factory = new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
         factory.afterPropertiesSet();
         redis = new StringRedisTemplate(factory);
-        redis.delete(List.of(RedisActivityStock.usedKey(ACTIVITY), RedisActivityStock.inFlightKey(ACTIVITY)));
+        redis.delete(List.of(
+                RedisActivityStock.usedKey(ACTIVITY),
+                RedisActivityStock.inFlightKey(ACTIVITY),
+                RedisActivityStock.rebuildKey(ACTIVITY)));
         participations = mock(ParticipationRepository.class);
         when(participations.stockUsage(ACTIVITY)).thenReturn(new StockUsage(0, List.of()));
         stock = new RedisActivityStock(redis, participations, Clock.fixed(NOW, ZoneOffset.UTC));
@@ -103,7 +106,10 @@ class RedisActivityStockIT {
                 .thenReturn(new StockUsage(0, List.of(FIRST, SECOND)));
         assertThat(stock.take(activity, FIRST)).hasValue(0);
 
-        redis.delete(List.of(RedisActivityStock.usedKey(ACTIVITY), RedisActivityStock.inFlightKey(ACTIVITY)));
+        redis.delete(List.of(
+                RedisActivityStock.usedKey(ACTIVITY),
+                RedisActivityStock.inFlightKey(ACTIVITY),
+                RedisActivityStock.rebuildKey(ACTIVITY)));
         assertThat(stock.take(activity, SECOND)).isEmpty();
 
         // Both are in flight: recovery confirms FIRST once recorded and gives SECOND's unit back.
@@ -111,6 +117,34 @@ class RedisActivityStockIT {
         stock.giveBack(ACTIVITY, SECOND);
         assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
                 .isEqualTo("1");
+    }
+
+    @Test
+    void aSlowRebuildCannotWriteASnapshotOlderThanASecondDataLoss() {
+        Activity activity = activity(2);
+        TakeRef third = new TakeRef("carol", 9);
+        ParticipationRepository otherShardsView = mock(ParticipationRepository.class);
+        RedisActivityStock otherInstance =
+                new RedisActivityStock(redis, otherShardsView, Clock.fixed(NOW, ZoneOffset.UTC));
+        when(otherShardsView.stockUsage(ACTIVITY)).thenReturn(new StockUsage(0, List.of(FIRST)));
+        when(participations.stockUsage(ACTIVITY))
+                .thenAnswer(slowSnapshot -> {
+                    // While this instance reads its snapshot, another one rebuilds, FIRST records its
+                    // participation, then Redis loses everything again.
+                    assertThat(otherInstance.take(activity, FIRST)).hasValue(1);
+                    otherInstance.confirm(ACTIVITY, FIRST);
+                    redis.delete(List.of(
+                            RedisActivityStock.usedKey(ACTIVITY),
+                            RedisActivityStock.inFlightKey(ACTIVITY),
+                            RedisActivityStock.rebuildKey(ACTIVITY)));
+                    return new StockUsage(0, List.of(SECOND));
+                })
+                .thenReturn(new StockUsage(1, List.of(SECOND)));
+
+        assertThat(stock.take(activity, SECOND)).hasValue(0);
+        assertThat(stock.take(activity, third)).isEmpty();
+        assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
+                .isEqualTo("2");
     }
 
     private Activity activity(int totalStock) {
