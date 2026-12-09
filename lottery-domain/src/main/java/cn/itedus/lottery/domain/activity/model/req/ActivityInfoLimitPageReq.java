@@ -21,6 +21,8 @@ public class ActivityInfoLimitPageReq extends PageRequest {
      */
     private String activityName;
 
+    private String creator;
+
     public ActivityInfoLimitPageReq(int page, int rows) {
         super(page, rows);
     }
@@ -39,6 +41,14 @@ public class ActivityInfoLimitPageReq extends PageRequest {
 
     public void setActivityName(String activityName) {
         this.activityName = activityName;
+    }
+
+    public String getCreator() {
+        return creator;
+    }
+
+    public void setCreator(String creator) {
+        this.creator = creator;
     }
 
 }
