@@ -63,7 +63,7 @@
 
     <!--
         Published over 30 minutes ago and still not delivered: the consumer sent it to the dead-letter topic, or
-        the message was lost. Resent from the database, which stays the source of truth; markResent pushes the
+        the message was lost. Resent from the database, which stays the source of truth; claimResend pushes the
         next attempt 30 minutes later.
     -->
     <select id="undeliveredInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
@@ -75,9 +75,14 @@
         FOR UPDATE SKIP LOCKED
     </select>
 
-    <update id="markResent">
-        UPDATE user_strategy_export
-        SET update_time = CURRENT_TIMESTAMP(3), delivery_resends = delivery_resends + 1
+    <update id="claimResend">
+        UPDATE user_strategy_export SET update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId}
+    </update>
+
+    <!-- After Kafka acknowledged the resend; only resends that reached the consumer count toward holding. -->
+    <update id="countResend">
+        UPDATE user_strategy_export SET delivery_resends = delivery_resends + 1
         WHERE user_id = #{userId} AND order_id = #{orderId}
     </update>
 

@@ -98,6 +98,8 @@ public final class ActivityParticipation {
                     // Reconciliation can retry releasing this unit.
                     failure.addSuppressed(stockFailure);
                 }
+                // Nothing was recorded: a hold left behind would count as used stock in a counter rebuild.
+                dropHold(take, failure);
                 if (requestKey != null) {
                     Optional<Participation> earlier = byRequestKey(userId, activityId, requestKey);
                     if (earlier.isPresent()) {

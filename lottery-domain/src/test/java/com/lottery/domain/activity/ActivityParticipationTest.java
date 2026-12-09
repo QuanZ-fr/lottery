@@ -142,6 +142,7 @@ class ActivityParticipationTest {
 
         assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(concurrent);
         verify(stock).giveBack(1L, TAKE);
+        verify(participations).dropStockHold(USER, 42L);
     }
 
     @Test

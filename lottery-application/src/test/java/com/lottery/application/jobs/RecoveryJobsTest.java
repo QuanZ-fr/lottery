@@ -48,8 +48,8 @@ class RecoveryJobsTest {
         new InvoiceRetryJob(orders, events, metrics, 5).resendInvoices();
 
         verify(events).publishInvoice(unpublished);
-        verify(events).publishInvoice(deadLettered);
-        verify(events, never()).publishInvoice(givenUp);
+        verify(events).resendInvoice(deadLettered);
+        verify(events, never()).resendInvoice(givenUp);
         verify(metrics).invoicesRetried("unpublished", 1);
         verify(metrics).invoicesRetried("undelivered", 1);
         verify(metrics).invoicesHeld(1);

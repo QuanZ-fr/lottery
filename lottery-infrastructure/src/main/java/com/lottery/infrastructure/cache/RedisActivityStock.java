@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -40,6 +41,9 @@ public class RedisActivityStock implements ActivityStock {
     private static final Logger log = LoggerFactory.getLogger(RedisActivityStock.class);
     private static final long MISSING = -2;
     private static final long SOLD_OUT = -1;
+    private static final int MAX_REBUILD_ATTEMPTS = 3;
+    /** A rebuild reading the shards for longer than this is discarded and started again. */
+    private static final Duration REBUILD_TICKET_TTL = Duration.ofMinutes(1);
 
     private static final RedisScript<Long> TAKE = RedisScript.of("""
             local used = redis.call('GET', KEYS[1])
@@ -63,19 +67,28 @@ public class RedisActivityStock implements ActivityStock {
             return tonumber(ARGV[1]) - used
             """, Long.class);
 
-    /** Sets the counter if still missing; held takes become in-flight units that recovery settles later. */
+    /**
+     * Sets the counter if still missing and if the caller's rebuild ticket is still the current one; held takes
+     * become in-flight units that recovery settles later. Returns 1 when set, 0 when another rebuild already set
+     * it, -1 when the ticket is gone or replaced: Redis lost its data again, or another rebuild started later
+     * with a newer snapshot. The caller's snapshot may then miss participations recorded meanwhile.
+     */
     private static final RedisScript<Long> REBUILD = RedisScript.of("""
             if redis.call('EXISTS', KEYS[1]) == 1 then
               return 0
             end
+            if redis.call('GET', KEYS[3]) ~= ARGV[4] then
+              return -1
+            end
             redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
             redis.call('DEL', KEYS[2])
-            for i = 4, #ARGV do
+            for i = 5, #ARGV do
               redis.call('ZADD', KEYS[2], ARGV[3], ARGV[i])
             end
-            if #ARGV >= 4 then
+            if #ARGV >= 5 then
               redis.call('EXPIRE', KEYS[2], ARGV[2])
             end
+            redis.call('DEL', KEYS[3])
             return 1
             """, Long.class);
 
@@ -101,7 +114,7 @@ public class RedisActivityStock implements ActivityStock {
     @Override
     public OptionalInt take(Activity activity, TakeRef take) {
         long remaining = runTake(activity, take);
-        if (remaining == MISSING) {
+        for (int attempt = 0; remaining == MISSING && attempt < MAX_REBUILD_ATTEMPTS; attempt++) {
             rebuild(activity);
             remaining = runTake(activity, take);
         }
@@ -115,22 +128,31 @@ public class RedisActivityStock implements ActivityStock {
      * Counts recorded participations and held takes. Every take holds its unit in the database before it calls
      * Redis, so a take still in progress is either in this count or takes its unit from the rebuilt counter.
      * If it is in the count, its own take script finds it in flight and does not count it twice.
+     *
+     * <p>The ticket is written before the snapshot is read, and the counter is only set if the ticket is still
+     * there: so no data loss happened between the snapshot and the write, and no later rebuild replaced it.
      */
     private void rebuild(Activity activity) {
-        StockUsage usage = participations.stockUsage(activity.activityId());
+        long activityId = activity.activityId();
+        String ticket = UUID.randomUUID().toString();
+        redis.opsForValue().set(rebuildKey(activityId), ticket, REBUILD_TICKET_TTL);
+        StockUsage usage = participations.stockUsage(activityId);
         List<String> args = new ArrayList<>();
         args.add(String.valueOf(usage.used()));
         args.add(String.valueOf(ttl(activity).toSeconds()));
         args.add(String.valueOf(clock.millis()));
+        args.add(ticket);
         usage.held().forEach(take -> args.add(member(take)));
         Long rebuilt = redis.execute(
-                REBUILD, List.of(usedKey(activity.activityId()), inFlightKey(activity.activityId())), args.toArray());
+                REBUILD, List.of(usedKey(activityId), inFlightKey(activityId), rebuildKey(activityId)), args.toArray());
         if (rebuilt != null && rebuilt == 1) {
             log.info(
                     "Stock counter of activity {} rebuilt: {} recorded, {} held",
-                    activity.activityId(),
+                    activityId,
                     usage.recorded(),
                     usage.held().size());
+        } else if (rebuilt != null && rebuilt == -1) {
+            log.warn("Stock counter rebuild of activity {} discarded: its snapshot may be stale", activityId);
         }
     }
 
@@ -190,5 +212,9 @@ public class RedisActivityStock implements ActivityStock {
 
     static String inFlightKey(long activityId) {
         return "lottery:activity:" + activityId + ":stock-in-flight";
+    }
+
+    static String rebuildKey(long activityId) {
+        return "lottery:activity:" + activityId + ":stock-rebuild";
     }
 }
