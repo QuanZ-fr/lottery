@@ -7,10 +7,13 @@ import com.lottery.infrastructure.persistence.mapper.StockLedgerMapper;
 import com.lottery.infrastructure.persistence.row.StockHoldRow;
 import com.lottery.infrastructure.sharding.ShardTransactions;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Repository;
 
 /** Claims in the main database: one row per take, and a claimed count on the activity capped by its stock. */
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Repository;
 public class MyBatisStockLedger implements StockLedger {
 
     private static final Logger log = LoggerFactory.getLogger(MyBatisStockLedger.class);
+    private static final int MAX_LOCK_ATTEMPTS = 3;
 
     private final StockLedgerMapper ledger;
     private final ShardTransactions transactions;
@@ -58,41 +62,47 @@ public class MyBatisStockLedger implements StockLedger {
      * is confirmed, and is counted with the recorded participations; any other take is marked released, so
      * that it can never be recorded, and its claim is dropped. The claimed count is then exactly the recorded
      * participations. Those claims are confirmed and dropped in the transaction that starts the ledger, so a
-     * release by the stock job cannot also take them off the count.
+     * release by the stock job cannot also take them off the count; if another request started the ledger
+     * first, that transaction is rolled back.
      */
     private void start(long activityId) {
-        List<TakeRef> recordedClaims = new ArrayList<>();
-        List<TakeRef> releasedClaims = new ArrayList<>();
+        Map<TakeRef, Boolean> settled = new LinkedHashMap<>();
         for (StockHoldRow claim : transactions.inMain(status -> ledger.openClaims(activityId))) {
-            TakeRef take = new TakeRef(claim.userId(), claim.takeId());
-            if (participations.settleExpiredStock(take.userId(), take.takeId())) {
-                recordedClaims.add(take);
-            } else {
-                releasedClaims.add(take);
-            }
+            settled.put(
+                    new TakeRef(claim.userId(), claim.takeId()),
+                    participations.settleExpiredStock(claim.userId(), claim.takeId()));
         }
         long recorded = participations.countTakes(activityId);
-        boolean started = transactions.inMain(status -> {
+        boolean started = onLockConflictRetry(() -> transactions.inMain(status -> {
+            // Claim rows first, in key order, then the activity row: the order of every claim and release.
+            settled.forEach((take, wasRecorded) -> {
+                if (wasRecorded) {
+                    ledger.confirmClaim(activityId, take.userId(), take.takeId());
+                } else {
+                    ledger.deleteClaim(activityId, take.userId(), take.takeId());
+                }
+            });
             if (ledger.startLedger(activityId, recorded) == 0) {
+                status.setRollbackOnly();
                 return false;
             }
-            recordedClaims.forEach(take -> ledger.confirmClaim(activityId, take.userId(), take.takeId()));
-            releasedClaims.forEach(take -> ledger.deleteClaim(activityId, take.userId(), take.takeId()));
             return true;
-        });
+        }));
         if (started) {
             log.info(
                     "Stock ledger of activity {} started at {} recorded participations ({} unconfirmed claims"
                             + " released)",
                     activityId,
                     recorded,
-                    releasedClaims.size());
+                    settled.values().stream()
+                            .filter(wasRecorded -> !wasRecorded)
+                            .count());
         }
     }
 
     /** The ledger's state is read in the transaction whose claim failed, under the activity row's lock. */
     private Claim tryClaim(long activityId, TakeRef take) {
-        return transactions.inMain(status -> {
+        return onLockConflictRetry(() -> transactions.inMain(status -> {
             if (ledger.insertClaim(activityId, take.userId(), take.takeId()) == 0) {
                 return Claim.CLAIMED;
             }
@@ -101,22 +111,41 @@ public class MyBatisStockLedger implements StockLedger {
             }
             status.setRollbackOnly();
             return Boolean.FALSE.equals(ledger.ledgerReady(activityId)) ? Claim.LEDGER_NOT_STARTED : Claim.SOLD_OUT;
-        });
+        }));
     }
 
     @Override
     public void confirm(long activityId, TakeRef take) {
-        transactions.inMain(status -> ledger.confirmClaim(activityId, take.userId(), take.takeId()));
+        onLockConflictRetry(
+                () -> transactions.inMain(status -> ledger.confirmClaim(activityId, take.userId(), take.takeId())));
     }
 
     @Override
     public void release(long activityId, TakeRef take) {
-        transactions.inMain(status -> {
+        onLockConflictRetry(() -> transactions.inMain(status -> {
             if (ledger.deleteClaim(activityId, take.userId(), take.takeId()) == 1) {
                 ledger.uncountUnit(activityId);
             }
             return null;
-        });
+        }));
+    }
+
+    /**
+     * Every transaction here locks claim rows before the activity row, but InnoDB can still pick one as a
+     * deadlock victim (gap locks, lock waits on the hot activity row). Each runs in its own transaction, rolled
+     * back whole, and a claim of the same take is idempotent, so it is run again rather than failing the draw.
+     */
+    private static <T> T onLockConflictRetry(Supplier<T> transaction) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transaction.get();
+            } catch (PessimisticLockingFailureException conflict) {
+                if (attempt == MAX_LOCK_ATTEMPTS) {
+                    throw conflict;
+                }
+                log.warn("Stock ledger transaction lost a lock conflict, attempt {} of {}", attempt, MAX_LOCK_ATTEMPTS);
+            }
+        }
     }
 
     @Override
