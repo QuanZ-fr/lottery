@@ -15,12 +15,14 @@
         WHERE activity_id = #{activityId} AND stock_ledger_ready AND stock_claimed &lt; stock_count
     </update>
 
+    <!-- Locks the row: the failed claim's transaction sees whether the ledger was started, not a snapshot. -->
     <select id="ledgerReady" resultType="boolean" useCache="false">
-        SELECT stock_ledger_ready FROM activity WHERE activity_id = #{activityId}
+        SELECT stock_ledger_ready FROM activity WHERE activity_id = #{activityId} FOR UPDATE
     </select>
 
-    <select id="countUnconfirmed" resultType="long" useCache="false">
-        SELECT COUNT(*) FROM activity_stock_claim WHERE activity_id = #{activityId} AND confirmed = FALSE
+    <!-- Every unconfirmed claim, whatever its age: only read while starting a ledger, when none can be added. -->
+    <select id="openClaims" resultType="com.lottery.infrastructure.persistence.row.StockHoldRow" useCache="false">
+        SELECT user_id, take_id FROM activity_stock_claim WHERE activity_id = #{activityId} AND confirmed = FALSE
     </select>
 
     <update id="startLedger">

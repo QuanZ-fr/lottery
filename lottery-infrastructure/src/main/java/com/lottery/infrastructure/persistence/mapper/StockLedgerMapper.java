@@ -15,7 +15,7 @@ public interface StockLedgerMapper {
 
     Boolean ledgerReady(@Param("activityId") long activityId);
 
-    long countUnconfirmed(@Param("activityId") long activityId);
+    List<StockHoldRow> openClaims(@Param("activityId") long activityId);
 
     int startLedger(@Param("activityId") long activityId, @Param("claimed") long claimed);
 
