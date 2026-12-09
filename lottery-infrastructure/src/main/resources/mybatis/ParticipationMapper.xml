@@ -18,6 +18,20 @@
         SELECT state FROM user_take_activity WHERE user_id = #{userId} AND take_id = #{takeId}
     </select>
 
+    <!-- Written before Redis counts the unit; the participation insert deletes it in the same transaction. -->
+    <insert id="holdStock">
+        INSERT INTO participation_stock_guard (user_id, take_id, activity_id, released)
+        VALUES (#{userId}, #{takeId}, #{activityId}, FALSE)
+    </insert>
+
+    <delete id="dropStockHold">
+        DELETE FROM participation_stock_guard WHERE user_id = #{userId} AND take_id = #{takeId} AND released = FALSE
+    </delete>
+
+    <select id="heldTakes" resultType="com.lottery.infrastructure.persistence.row.StockHoldRow" useCache="false">
+        SELECT user_id, take_id FROM participation_stock_guard WHERE activity_id = #{activityId} AND released = FALSE
+    </select>
+
     <!-- Both the writer and the recovery job take this row lock before touching the participation. -->
     <insert id="lockStockTake">
         INSERT INTO participation_stock_guard (user_id, take_id, released)

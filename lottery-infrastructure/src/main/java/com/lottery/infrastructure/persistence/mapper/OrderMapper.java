@@ -3,6 +3,7 @@ package com.lottery.infrastructure.persistence.mapper;
 import com.lottery.infrastructure.persistence.row.NewOrderRow;
 import com.lottery.infrastructure.persistence.row.OrderRow;
 import com.lottery.infrastructure.sharding.ShardedTable;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -22,11 +23,19 @@ public interface OrderMapper {
 
     void markInvoice(@Param("userId") String userId, @Param("orderId") long orderId, @Param("state") int state);
 
-    List<OrderRow> pendingInvoices();
+    List<OrderRow> pendingInvoices(@Param("now") LocalDateTime now);
 
     OrderRow findByTake(@Param("userId") String userId, @Param("uuid") String uuid);
 
-    List<OrderRow> undeliveredInvoices();
+    List<OrderRow> undeliveredInvoices(@Param("now") LocalDateTime now);
 
     void markResent(@Param("userId") String userId, @Param("orderId") long orderId);
+
+    void hold(@Param("userId") String userId, @Param("orderId") long orderId);
+
+    List<OrderRow> heldInvoices(@Param("limit") int limit);
+
+    int releaseHeld(@Param("userId") String userId, @Param("orderId") long orderId);
+
+    OrderRow findOrder(@Param("userId") String userId, @Param("orderId") long orderId);
 }

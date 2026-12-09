@@ -3,6 +3,7 @@ package com.lottery.application.jobs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -11,6 +12,7 @@ import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.award.AwardType;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.OrderRepository;
+import com.lottery.domain.award.UndeliveredInvoices;
 import com.lottery.domain.strategy.DrawReservationRepository;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -32,20 +34,24 @@ class RecoveryJobsTest {
     }
 
     @Test
-    void republishesBothUnpublishedAndClaimedUndeliveredInvoices() {
+    void republishesUnpublishedAndUndeliveredInvoicesAndCountsTheHeldOnes() {
         OrderRepository orders = mock(OrderRepository.class);
         LotteryEventPublisher events = mock(LotteryEventPublisher.class);
         LotteryMetrics metrics = mock(LotteryMetrics.class);
         Invoice unpublished = new Invoice(1L, "alice", "voucher", AwardType.COUPON, "Coupon", "");
         Invoice deadLettered = new Invoice(2L, "bob", "voucher", AwardType.COUPON, "Coupon", "");
+        Invoice givenUp = new Invoice(3L, "carol", "retired-sku", AwardType.COUPON, "Coupon", "");
         when(orders.pendingInvoices()).thenReturn(List.of(unpublished));
-        when(orders.claimUndeliveredInvoices()).thenReturn(List.of(deadLettered));
+        when(orders.claimUndeliveredInvoices(5))
+                .thenReturn(new UndeliveredInvoices(List.of(deadLettered), List.of(givenUp)));
 
-        new InvoiceRetryJob(orders, events, metrics).resendInvoices();
+        new InvoiceRetryJob(orders, events, metrics, 5).resendInvoices();
 
         verify(events).publishInvoice(unpublished);
         verify(events).publishInvoice(deadLettered);
+        verify(events, never()).publishInvoice(givenUp);
         verify(metrics).invoicesRetried("unpublished", 1);
         verify(metrics).invoicesRetried("undelivered", 1);
+        verify(metrics).invoicesHeld(1);
     }
 }

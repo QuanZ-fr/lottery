@@ -8,6 +8,7 @@ import com.lottery.domain.activity.Activity;
 import com.lottery.domain.activity.ActivityState;
 import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.activity.StockUsage;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -46,6 +47,7 @@ class RedisActivityStockIT {
         redis = new StringRedisTemplate(factory);
         redis.delete(List.of(RedisActivityStock.usedKey(ACTIVITY), RedisActivityStock.inFlightKey(ACTIVITY)));
         participations = mock(ParticipationRepository.class);
+        when(participations.stockUsage(ACTIVITY)).thenReturn(new StockUsage(0, List.of()));
         stock = new RedisActivityStock(redis, participations, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -75,9 +77,12 @@ class RedisActivityStockIT {
     }
 
     @Test
-    void rebuildUsesTheShardCountAndDiscardsIncompleteMarkersFromTheLostCounter() {
+    void rebuildStartsFromTheShardsAndDiscardsMarkersOfTheLostCounter() {
         Activity activity = activity(3);
-        when(participations.countTakes(ACTIVITY)).thenReturn(1L, 2L);
+        when(participations.stockUsage(ACTIVITY))
+                .thenReturn(new StockUsage(1, List.of()))
+                // FIRST recorded its participation meanwhile; SECOND holds a unit.
+                .thenReturn(new StockUsage(2, List.of(SECOND)));
         assertThat(stock.take(activity, FIRST)).hasValue(1);
 
         redis.delete(RedisActivityStock.usedKey(ACTIVITY));
@@ -87,6 +92,25 @@ class RedisActivityStockIT {
         assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
                 .isEqualTo("3");
         assertThat(stock.inFlightSince(ACTIVITY, NOW)).containsExactly(SECOND);
+    }
+
+    @Test
+    void aTakeInProgressWhenRedisLosesTheCounterStillCountsAfterTheRebuild() {
+        Activity activity = activity(1);
+        when(participations.stockUsage(ACTIVITY))
+                .thenReturn(new StockUsage(0, List.of(FIRST)))
+                // FIRST got the last unit but has not recorded it yet when Redis loses everything.
+                .thenReturn(new StockUsage(0, List.of(FIRST, SECOND)));
+        assertThat(stock.take(activity, FIRST)).hasValue(0);
+
+        redis.delete(List.of(RedisActivityStock.usedKey(ACTIVITY), RedisActivityStock.inFlightKey(ACTIVITY)));
+        assertThat(stock.take(activity, SECOND)).isEmpty();
+
+        // Both are in flight: recovery confirms FIRST once recorded and gives SECOND's unit back.
+        assertThat(stock.inFlightSince(ACTIVITY, NOW)).containsExactlyInAnyOrder(FIRST, SECOND);
+        stock.giveBack(ACTIVITY, SECOND);
+        assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
+                .isEqualTo("1");
     }
 
     private Activity activity(int totalStock) {

@@ -16,11 +16,16 @@ public final class ShardTransactions {
 
     private final HashShardRouter router;
     private final TransactionTemplate newTransaction;
+    private final TransactionTemplate snapshot;
 
     public ShardTransactions(HashShardRouter router, PlatformTransactionManager transactionManager) {
         this.router = router;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.snapshot = new TransactionTemplate(transactionManager);
+        this.snapshot.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        this.snapshot.setReadOnly(true);
     }
 
     public <T> T forUser(String userId, TransactionCallback<T> work) {
@@ -32,10 +37,19 @@ public final class ShardTransactions {
     }
 
     public <T> T in(ShardLocation location, TransactionCallback<T> work) {
+        return run(location, newTransaction, work);
+    }
+
+    /** Read-only, repeatable read: every query of {@code work} sees the same committed state. */
+    public <T> T inSnapshot(ShardLocation location, TransactionCallback<T> work) {
+        return run(location, snapshot, work);
+    }
+
+    private static <T> T run(ShardLocation location, TransactionTemplate transaction, TransactionCallback<T> work) {
         ShardLocation previous = ShardContext.current();
         ShardContext.set(location);
         try {
-            return newTransaction.execute(work);
+            return transaction.execute(work);
         } finally {
             ShardContext.set(previous);
         }

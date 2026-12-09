@@ -4,10 +4,12 @@ import com.lottery.application.messaging.LotteryEventPublisher;
 import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.OrderRepository;
+import com.lottery.domain.award.UndeliveredInvoices;
 import java.util.List;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -21,6 +23,10 @@ import org.springframework.stereotype.Component;
  *       so sending again is safe; dead-letter messages never need to be replayed by hand.
  * </ul>
  *
+ * <p>An order resent {@code lottery.delivery.max-resends} times without success is not retried forever: it is
+ * held for an operator (for example the provider dropped the award), counted in {@code lottery.invoices.held},
+ * and released through the admin API once fixed. Scheduled and manual grants are only sent when due.
+ *
  * <p>The counts are of sends started; the Kafka results are counted by {@link LotteryEventPublisher}.
  */
 @Component
@@ -31,18 +37,34 @@ public class InvoiceRetryJob {
     private final OrderRepository orders;
     private final LotteryEventPublisher events;
     private final LotteryMetrics metrics;
+    private final int maxResends;
 
-    public InvoiceRetryJob(OrderRepository orders, LotteryEventPublisher events, LotteryMetrics metrics) {
+    public InvoiceRetryJob(
+            OrderRepository orders,
+            LotteryEventPublisher events,
+            LotteryMetrics metrics,
+            @Value("${lottery.delivery.max-resends:5}") int maxResends) {
         this.orders = orders;
         this.events = events;
         this.metrics = metrics;
+        this.maxResends = maxResends;
     }
 
     @Scheduled(fixedDelayString = "${lottery.jobs.invoice-retry-delay:PT1M}")
     @SchedulerLock(name = "invoiceRetry", lockAtMostFor = "PT10M")
     public void resendInvoices() {
         resend("unpublished", orders.pendingInvoices());
-        resend("undelivered", orders.claimUndeliveredInvoices());
+        UndeliveredInvoices undelivered = orders.claimUndeliveredInvoices(maxResends);
+        resend("undelivered", undelivered.toResend());
+        if (!undelivered.held().isEmpty()) {
+            metrics.invoicesHeld(undelivered.held().size());
+            undelivered
+                    .held()
+                    .forEach(invoice -> log.warn(
+                            "Prize of order {} still undelivered after {} resends: held for an operator",
+                            invoice.orderId(),
+                            maxResends));
+        }
     }
 
     private void resend(String reason, List<Invoice> invoices) {

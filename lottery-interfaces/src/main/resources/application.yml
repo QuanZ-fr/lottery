@@ -6,6 +6,8 @@ spring:
   application:
     name: lottery
   threads:
+    # Needs Java 24+: earlier versions pin a virtual thread blocked inside synchronized code (Kafka client,
+    # console logging) to its carrier, which can deadlock the whole scheduler.
     virtual:
       enabled: true
   kafka:
@@ -16,7 +18,8 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
-        max.block.ms: 5000
+        # Sends run on their own small pool (LotteryEventPublisher), never on the request thread.
+        max.block.ms: 2000
     consumer:
       auto-offset-reset: earliest
       enable-auto-commit: false
@@ -64,6 +67,12 @@ lottery:
     window: 1s
   kafka:
     legacy-topics-enabled: ${LOTTERY_LEGACY_TOPICS_ENABLED:false}
+    send-threads: 4
+    # Events waiting for a send thread; beyond this, invoices are left to the retry job.
+    send-queue: 10000
+  delivery:
+    # Resends of an undelivered order (every 30 minutes) before it is held for an operator.
+    max-resends: 5
   jobs:
     activity-state-cron: "0 * * * * *"
     invoice-retry-delay: PT1M

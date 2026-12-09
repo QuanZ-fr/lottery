@@ -61,8 +61,23 @@ public final class ActivityParticipation {
         activity.checkOpenForDraw(now, left.orElse(activity.takeCount()));
 
         TakeRef take = new TakeRef(userId, ids.nextId());
-        int remainingStock = stock.take(activity, take)
-                .orElseThrow(() -> new LotteryException(ErrorCode.SOLD_OUT, "Activity " + activityId + " is sold out"));
+        // Held in the user's database first: a counter rebuilt after Redis lost it still counts this take.
+        participations.holdStock(userId, activityId, take.takeId());
+        OptionalInt taken;
+        try {
+            taken = stock.take(activity, take);
+        } catch (RuntimeException failure) {
+            // Redis may have counted the unit before failing: recovery settles it if so.
+            dropHold(take, failure);
+            throw failure;
+        }
+        if (taken.isEmpty()) {
+            LotteryException soldOut =
+                    new LotteryException(ErrorCode.SOLD_OUT, "Activity " + activityId + " is sold out");
+            dropHold(take, soldOut);
+            throw soldOut;
+        }
+        int remainingStock = taken.getAsInt();
         int sequence = left.isPresent() ? activity.takeCount() - left.getAsInt() + 1 : 1;
         try {
             participations.record(new NewTake(
@@ -95,6 +110,15 @@ public final class ActivityParticipation {
         // Unexpected database failures can leave the commit outcome unknown. The stock job checks the shard.
         stock.confirm(activityId, take);
         return new Participation.Started(take.takeId(), activity.strategyId(), remainingStock);
+    }
+
+    /** Best effort: a hold left behind only counts at a counter rebuild, and recovery then releases it. */
+    private void dropHold(TakeRef take, RuntimeException cause) {
+        try {
+            participations.dropStockHold(take.userId(), take.takeId());
+        } catch (RuntimeException failure) {
+            cause.addSuppressed(failure);
+        }
     }
 
     private Optional<Participation> byRequestKey(String userId, long activityId, String requestKey) {

@@ -69,6 +69,11 @@ public class LotteryMetrics {
         registry.counter("lottery.invoices.retried", "reason", reason).increment(count);
     }
 
+    /** Orders that automatic delivery gave up on; each one needs an operator. Alert when this grows. */
+    public void invoicesHeld(int count) {
+        registry.counter("lottery.invoices.held").increment(count);
+    }
+
     public void stockUnitsSettled(int confirmed, int givenBack) {
         registry.counter("lottery.stock.units.settled", "result", "confirmed").increment(confirmed);
         registry.counter("lottery.stock.units.settled", "result", "given_back").increment(givenBack);

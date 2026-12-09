@@ -34,6 +34,13 @@ curl http://localhost:8082/actuator/prometheus
 
 Keep the management listener reachable by probes and monitoring on the internal network.
 
+## Held orders
+
+Alert on increases of `lottery.invoices.held`: each one is a won prize that will not be delivered without an
+operator. List them with `GET /api/v1/admin/orders/held`, fix the cause (provider configuration, retired
+award), then release each one with `POST /api/v1/admin/orders/release`. Manual-grant orders show up in the
+same list.
+
 ## Upgrading an existing deployment
 
 For a deployment with an old Kafka backlog, stop the old instances and set

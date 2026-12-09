@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -34,6 +35,10 @@ import com.lottery.domain.strategy.Strategy;
 import com.lottery.domain.strategy.StrategyMode;
 import com.lottery.domain.strategy.StrategyRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,6 +60,7 @@ class DrawServiceTest {
     private static final long ACTIVITY = 100L;
     private static final long STRATEGY = 10L;
     private static final long TAKE = 7L;
+    private static final Instant NOW = Instant.parse("2027-01-01T10:00:00Z");
     private static final Award COUPON = new Award("coupon", AwardType.COUPON, "Coupon", "5 EUR");
 
     @Mock
@@ -96,7 +102,8 @@ class DrawServiceTest {
                 rules,
                 () -> 900L,
                 events,
-                new LotteryMetrics(meters));
+                new LotteryMetrics(meters),
+                Clock.fixed(NOW, ZoneOffset.UTC));
         when(prizeDraw.strategy(STRATEGY))
                 .thenReturn(new Strategy(STRATEGY, "", StrategyMode.SINGLE, GrantType.IMMEDIATE, null, List.of()));
         when(strategies.findAward("coupon")).thenReturn(Optional.of(COUPON));
@@ -116,6 +123,31 @@ class DrawServiceTest {
         assertThat(meters.counter("lottery.draws", "outcome", "won", "reason", "none")
                         .count())
                 .isEqualTo(1);
+    }
+
+    @Test
+    void prizesOfScheduledAndManualGrantsAreRecordedButNotSentBeforeTheyAreDue() {
+        LocalDateTime now = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);
+        when(prizeDraw.strategy(STRATEGY))
+                .thenReturn(strategy(GrantType.SCHEDULED, now.plusDays(1)))
+                .thenReturn(strategy(GrantType.MANUAL, null))
+                .thenReturn(strategy(GrantType.SCHEDULED, now));
+        when(participation.join(USER, ACTIVITY, null)).thenReturn(new Participation.Resumed(TAKE, STRATEGY));
+        reserve("coupon");
+        when(orders.recordWin(any())).thenReturn(true);
+
+        assertThat(service.draw(USER, ACTIVITY, null)).isEqualTo(new DrawOutcome.Won(ACTIVITY, COUPON));
+        assertThat(service.draw(USER, ACTIVITY, null)).isEqualTo(new DrawOutcome.Won(ACTIVITY, COUPON));
+        verify(orders, times(2)).recordWin(any());
+        verify(events, never()).publishInvoice(any());
+
+        // Due now: sent at once like an immediate grant.
+        service.draw(USER, ACTIVITY, null);
+        verify(events).publishInvoice(any());
+    }
+
+    private static Strategy strategy(GrantType grantType, LocalDateTime grantDate) {
+        return new Strategy(STRATEGY, "", StrategyMode.SINGLE, grantType, grantDate, List.of());
     }
 
     @Test

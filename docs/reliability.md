@@ -2,9 +2,11 @@
 
 ## Activity stock
 
-Redis holds the live stock counter and a sorted set of pending units per activity. One Lua operation checks
-capacity, reserves a unit and marks its participation ID as pending. The user shard then writes the
-participation. After commit the application confirms the unit. A known concurrent insert failure releases
+Redis holds the live stock counter and a sorted set of pending units per activity. Before calling Redis,
+the request writes a hold row for its participation ID in the user shard. One Lua operation then checks
+capacity, reserves a unit and marks the participation ID as pending. A sold-out answer or a Redis error
+removes the hold. The user shard then writes the participation and deletes the hold in the same
+transaction. After commit the application confirms the unit. A known concurrent insert failure releases
 the unit. A second release has no effect. If a database failure leaves the commit result unknown, the
 application leaves the unit pending for reconciliation.
 
@@ -16,10 +18,19 @@ user's quota. If the Redis release fails, the job can retry it against the same 
 recorded takes are removed in the transaction. Release markers are kept so a delayed writer cannot reuse
 the same take. The job also recomputes the displayed stock from actual participation counts.
 
-When the Redis counter is missing, it is rebuilt from recorded participations across the shards. Local
-Compose uses Redis AOF. A complete Redis data loss during active writes can lose pending units, so quiesce
-draw traffic during a rebuild after a data-loss incident. Keep the stale threshold above normal request
-latency to avoid cancelling legitimately slow requests.
+When the Redis counter is missing, it is rebuilt from the user shards: recorded participations plus open
+holds. Each shard is read in one repeatable-read snapshot, so a participation recorded during the rebuild is
+counted once, as a record or as a hold. Holds become pending units in the rebuilt sorted set, and their own
+Lua call does not count them twice. A request that wrote its hold after the snapshot takes its unit from the
+rebuilt counter. So a request that took the last unit before Redis lost its data still counts, and a second
+request cannot take that unit again.
+
+Holds can exceed the stock after a rebuild, for example a request that was refused by the lost counter but
+had not removed its hold yet. A held request finds itself pending but is refused while the count is above
+the stock, and the stock job releases the extra units after the threshold. During such an incident the
+activity can sell less than its stock for up to the threshold; it never sells more. Local Compose uses Redis
+AOF so that rebuilds stay rare. Keep the stale threshold above normal request latency to avoid cancelling
+legitimately slow requests.
 
 ## Draw and prize stock
 
@@ -55,11 +66,33 @@ The winning order acts as an outbox record. Kafka acknowledgement updates publis
 scans all shards for unpublished invoices, failed sends and published invoices still undelivered after 30
 minutes. It claims the last group before sending so that it does not immediately retry the same rows.
 
-The consumer locks the order, reads the prize from the database, and skips orders already delivered.
+The consumer locks the order, reads the prize from the database, and skips orders already delivered, held
+or not yet due.
 It logs and counts a new delivery after the transaction commits. Kafka delivery failures are retried
 with exponential back-off (1, 2 and 4 seconds), then moved to the topic's dead-letter queue. If writing the
 dead-letter topic fails, the source offset stays uncommitted. The database resend also covers old published
 orders whose messages reached the dead-letter queue or were lost.
+
+Publishing never runs on the request thread. Sends go through a pool of 4 threads with a queue of 10,000
+events (`lottery.kafka.send-threads`, `send-queue`), and the producer waits at most 2 seconds for metadata
+or buffer space. While Kafka is unreachable the queue fills and further events are refused at once: their
+orders stay unpublished for the retry job, and participation events, which only refresh the displayed
+stock, are dropped.
+
+### Grant types and held orders
+
+The strategy's grant type is stored on each order:
+
+- `IMMEDIATE`: published right after the draw.
+- `SCHEDULED`: recorded, then published by the retry job once the strategy's grant date has passed.
+- `MANUAL`: recorded as held. An operator releases it.
+
+An order that is still undelivered after `lottery.delivery.max-resends` database resends (5 by default, 30
+minutes apart) is held too, for example when the provider no longer knows the award. Held orders are not
+resent automatically. The job logs each one and counts it in `lottery.invoices.held`; alert when that counter
+grows. `GET /api/v1/admin/orders/held` lists them. Once the cause is fixed,
+`POST /api/v1/admin/orders/release` with `userId` and `orderId` publishes the order again with a fresh
+resend count.
 
 The HTTP provider receives `orderId` as a string, plus `userId`, `awardId`, `awardType` and
 `awardContent`. The award type defaults to names such as `COUPON`. Set `LOTTERY_AWARD_TYPE_FORMAT=CODE`
@@ -73,7 +106,8 @@ delivery and the local database transaction does not commit.
 
 - Pause draws and stop the old instances before starting the new version. Old writers lack the stock guard.
   Flyway applies main and shard migrations separately, including the main ID sequence and the shard stock
-  guard in version 5. The deployment uses four order tables per shard. A different shard layout requires a
+  guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. The
+  deployment uses four order tables per shard. A different shard layout requires a
   data migration.
 - Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`
   with the existing `lottery` consumer group. New events go to `lottery.invoices` and

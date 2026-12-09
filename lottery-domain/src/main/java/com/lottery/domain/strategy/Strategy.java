@@ -27,6 +27,18 @@ public record Strategy(
         return new Strategy(strategyId, description, mode, GrantType.IMMEDIATE, null, awards);
     }
 
+    /**
+     * Whether a prize won now is delivered without waiting: always for {@link GrantType#IMMEDIATE}, from the grant
+     * date for {@link GrantType#SCHEDULED}, never for {@link GrantType#MANUAL} (an operator releases it).
+     */
+    public boolean grantsAt(LocalDateTime now) {
+        return switch (grantType) {
+            case IMMEDIATE -> true;
+            case SCHEDULED -> grantDate == null || !grantDate.isAfter(now);
+            case MANUAL -> false;
+        };
+    }
+
     public BigDecimal totalRate() {
         return awards.stream().map(StrategyAward::rate).reduce(BigDecimal.ZERO, BigDecimal::add);
     }

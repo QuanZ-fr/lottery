@@ -19,6 +19,8 @@ import com.lottery.domain.strategy.DrawReservationRepository;
 import com.lottery.domain.strategy.DrawReservationRepository.Outcome;
 import com.lottery.domain.strategy.PrizeDraw;
 import com.lottery.domain.strategy.StrategyRepository;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
@@ -43,6 +45,7 @@ public class DrawService {
     private final IdGenerator ids;
     private final LotteryEventPublisher events;
     private final LotteryMetrics metrics;
+    private final Clock clock;
 
     public DrawService(
             ActivityParticipation participation,
@@ -54,7 +57,8 @@ public class DrawService {
             RuleEngine rules,
             IdGenerator ids,
             LotteryEventPublisher events,
-            LotteryMetrics metrics) {
+            LotteryMetrics metrics,
+            Clock clock) {
         this.participation = participation;
         this.participations = participations;
         this.prizeDraw = prizeDraw;
@@ -65,6 +69,7 @@ public class DrawService {
         this.ids = ids;
         this.events = events;
         this.metrics = metrics;
+        this.clock = clock;
     }
 
     /**
@@ -120,7 +125,10 @@ public class DrawService {
                         : Outcome.RELEASED));
         return switch (outcome) {
             case RECORDED -> {
-                order.ifPresent(win -> events.publishInvoice(win.invoice()));
+                // Scheduled grants are published by InvoiceRetryJob once due; manual ones when an operator releases
+                // them.
+                order.filter(win -> win.strategy().grantsAt(LocalDateTime.now(clock)))
+                        .ifPresent(win -> events.publishInvoice(win.invoice()));
                 yield order.<DrawOutcome>map(win -> new DrawOutcome.Won(activityId, win.award()))
                         .orElseGet(() -> new DrawOutcome.Lost(activityId));
             }
