@@ -124,7 +124,7 @@ class DrawReliabilityTest {
         new ResourceDatabasePopulator(
                         new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
                         new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"),
-                        new ClassPathResource("db/migration/shard/V8__stale_hold_time.sql"))
+                        new ClassPathResource("db/migration/shard/V9__stale_hold_time.sql"))
                 .execute(userDatabase);
         userDb.execute(
                 "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "

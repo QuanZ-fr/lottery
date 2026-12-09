@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.lottery.domain.activity.Activity;
 import com.lottery.domain.activity.ActivityState;
+import com.lottery.domain.activity.ActivityStock.Counter;
 import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.activity.StockUsage;
@@ -157,8 +158,20 @@ class RedisActivityStockIT {
                 redis, participations, Clock.fixed(NOW, ZoneOffset.UTC), 1, Duration.ofMillis(20));
 
         assertThatThrownBy(() -> replicated.take(activity, FIRST)).isInstanceOf(IllegalStateException.class);
-        assertThat(stock.counted(ACTIVITY)).hasValue(0);
+        assertThat(stock.counter(ACTIVITY)).contains(new Counter(0, 0));
         assertThat(stock.take(activity, SECOND)).hasValue(0);
+    }
+
+    @Test
+    void theCounterShowsUnitsInFlightSoThatLostOnesCanBeSeen() {
+        Activity activity = activity(1);
+        assertThat(stock.take(activity, FIRST)).hasValue(0);
+        assertThat(stock.counter(ACTIVITY)).contains(new Counter(1, 1));
+
+        // Redis lost the pending set but kept the count: giving the unit back cannot work any more.
+        redis.delete("lottery:activity:" + ACTIVITY + ":stock-in-flight");
+        stock.giveBack(ACTIVITY, FIRST);
+        assertThat(stock.counter(ACTIVITY)).contains(new Counter(1, 0));
     }
 
     @Test
@@ -168,9 +181,9 @@ class RedisActivityStockIT {
         when(participations.stockUsage(ACTIVITY)).thenReturn(new StockUsage(2, List.of()));
 
         stock.discardCounter(ACTIVITY);
-        assertThat(stock.counted(ACTIVITY)).isEmpty();
+        assertThat(stock.counter(ACTIVITY)).isEmpty();
         assertThat(stock.take(activity, SECOND)).isEmpty();
-        assertThat(stock.counted(ACTIVITY)).hasValue(2);
+        assertThat(stock.counter(ACTIVITY)).contains(new Counter(2, 0));
     }
 
     private Activity activity(int totalStock) {

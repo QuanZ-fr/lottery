@@ -205,7 +205,7 @@ class LotteryApplicationIT {
                 """.formatted(location.tableSuffix()), LEGACY_USER, LEGACY_MANUAL_ORDER);
 
         // From version 7 on, manual grants are created held: one is still waiting for approval, the other was
-        // released by an operator. No later migration may change either.
+        // released by an operator but not delivered yet when version 8 runs.
         Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration/shard")
@@ -226,7 +226,7 @@ class LotteryApplicationIT {
     }
 
     @Test
-    void upgradeHoldsOldManualGrantsButKeepsThoseAnOperatorReleased() {
+    void upgradeLeavesNoUndeliveredManualGrantWithoutAHold() {
         var location = new HashShardRouter(2, 4).locate(LEGACY_USER);
         JdbcTemplate shard = new JdbcTemplate(new DriverManagerDataSource(
                 jdbcUrl("lottery_%02d".formatted(location.database())), "lottery", "lottery"));
@@ -237,9 +237,10 @@ class LotteryApplicationIT {
                 .isEqualTo(2);
         assertThat(shard.queryForObject(grantState, Integer.class, UNAPPROVED_MANUAL_ORDER))
                 .isEqualTo(2);
-        // Waiting or, if the retry job got to it already, delivered: anything but held.
+        // The database holds no proof of the release, so version 8 holds it again: an operator releases it
+        // once more. Holding too much never pays a prize without approval.
         assertThat(shard.queryForObject(grantState, Integer.class, RELEASED_MANUAL_ORDER))
-                .isIn(0, 1);
+                .isEqualTo(2);
     }
 
     private static void awaitCommittedOffset(TopicPartition partition, long expectedOffset) throws Exception {
@@ -345,6 +346,33 @@ class LotteryApplicationIT {
     /** Redis can come back with an old counter (failover to a lagging replica, backup): the database still caps. */
     @Test
     void aRedisCounterRestoredFromAnOldStateCannotSellMoreThanTheStock() {
+        startActivity(300002, 30002, 2);
+        String prefix = "it-small-" + System.nanoTime() + "-";
+        draw(prefix + 1, 300002L, "small-1");
+        draw(prefix + 2, 300002L, "small-2");
+
+        // The counter now says one unit is used, as before the second draw.
+        redis.opsForValue().set("lottery:activity:300002:stock-used", "1");
+
+        assertSoldOut(prefix + 3, 300002L);
+        assertThat(claimed(300002)).isEqualTo(2);
+    }
+
+    /** An activity from before the ledger starts it from the participations recorded, not the stock shown. */
+    @Test
+    void theLedgerOfAnEarlierActivityStartsFromTheRecordedParticipations() {
+        startActivity(300003, 30003, 2);
+        String prefix = "it-ledger-" + System.nanoTime() + "-";
+        draw(prefix + 1, 300003L, "ledger-1");
+        // As main version 8 leaves an activity of an earlier version: claimed count unknown, ledger not started.
+        mainDb().update("UPDATE activity SET stock_claimed = 0, stock_ledger_ready = FALSE WHERE activity_id = 300003");
+
+        draw(prefix + 2, 300003L, "ledger-2");
+        assertThat(claimed(300003)).isEqualTo(2);
+        assertSoldOut(prefix + 3, 300003L);
+    }
+
+    private void startActivity(long activityId, long strategyId, int stock) {
         String admin = TestTokens.withRoles("nora", "lottery-admin");
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         RestClient client = client();
@@ -354,36 +382,39 @@ class LotteryApplicationIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("""
                 {
-                  "activityId": 300002, "name": "Small draw",
+                  "activityId": %d, "name": "Small draw",
                   "beginTime": "%s", "endTime": "%s",
-                  "stock": 2, "participationsPerUser": 1,
-                  "awards": [{"awardId": "S-1", "type": "COUPON", "name": "Voucher", "content": "5 EUR"}],
-                  "strategy": {"strategyId": 30002, "mode": "SINGLE",
-                               "awards": [{"awardId": "S-1", "count": 10, "rate": 1}]}
+                  "stock": %d, "participationsPerUser": 1,
+                  "awards": [{"awardId": "S-%d", "type": "COUPON", "name": "Voucher", "content": "5 EUR"}],
+                  "strategy": {"strategyId": %d, "mode": "SINGLE",
+                               "awards": [{"awardId": "S-%d", "count": 10, "rate": 1}]}
                 }
-                """.formatted(now.minusHours(1), now.plusDays(1)))
+                """.formatted(
+                        activityId, now.minusHours(1), now.plusDays(1), stock, activityId, strategyId, activityId))
                 .retrieve()
                 .toBodilessEntity();
         for (String action : new String[] {"submit", "approve", "start"}) {
             client.post()
-                    .uri("/api/v1/admin/activities/300002/actions/{action}", action)
+                    .uri("/api/v1/admin/activities/{id}/actions/{action}", activityId, action)
                     .header("Authorization", admin)
                     .retrieve()
                     .toBodilessEntity();
         }
-        String prefix = "it-small-" + System.nanoTime() + "-";
-        draw(prefix + 1, 300002L, "small-1");
-        draw(prefix + 2, 300002L, "small-2");
+    }
 
-        // The counter now says one unit is used, as before the second draw.
-        redis.opsForValue().set("lottery:activity:300002:stock-used", "1");
-
-        assertThatThrownBy(() -> draw(prefix + 3, 300002L, "small-3"))
+    private void assertSoldOut(String user, long activityId) {
+        assertThatThrownBy(() -> draw(user, activityId, user))
                 .isInstanceOfSatisfying(HttpClientErrorException.class, e -> assertThat(e.getStatusCode())
                         .isEqualTo(HttpStatus.CONFLICT));
-        JdbcTemplate main = new JdbcTemplate(new DriverManagerDataSource(jdbcUrl("lottery"), "lottery", "lottery"));
-        assertThat(main.queryForObject("SELECT stock_claimed FROM activity WHERE activity_id = 300002", Integer.class))
-                .isEqualTo(2);
+    }
+
+    private static int claimed(long activityId) {
+        return mainDb().queryForObject(
+                        "SELECT stock_claimed FROM activity WHERE activity_id = ?", Integer.class, activityId);
+    }
+
+    private static JdbcTemplate mainDb() {
+        return new JdbcTemplate(new DriverManagerDataSource(jdbcUrl("lottery"), "lottery", "lottery"));
     }
 
     private Map<?, ?> draw(String user, long activityId, String requestKey) {

@@ -14,8 +14,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -105,6 +105,14 @@ public class RedisActivityStock implements ActivityStock {
             return 1
             """, Long.class);
 
+    /** The used count and the number of units in flight, read together. */
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> COUNTER = RedisScript.of("""
+            local used = redis.call('GET', KEYS[1])
+            if not used then return {} end
+            return {tonumber(used), redis.call('ZCARD', KEYS[2])}
+            """, List.class);
+
     private static final RedisScript<Long> GIVE_BACK = RedisScript.of("""
             if redis.call('ZREM', KEYS[2], ARGV[1]) == 1
                 and tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
@@ -190,9 +198,12 @@ public class RedisActivityStock implements ActivityStock {
     }
 
     @Override
-    public OptionalLong counted(long activityId) {
-        String used = redis.opsForValue().get(usedKey(activityId));
-        return used == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(used));
+    @SuppressWarnings("unchecked")
+    public Optional<Counter> counter(long activityId) {
+        List<Long> counter = redis.execute(COUNTER, List.of(usedKey(activityId), inFlightKey(activityId)));
+        return counter == null || counter.size() < 2
+                ? Optional.empty()
+                : Optional.of(new Counter(counter.get(0), counter.get(1)));
     }
 
     @Override

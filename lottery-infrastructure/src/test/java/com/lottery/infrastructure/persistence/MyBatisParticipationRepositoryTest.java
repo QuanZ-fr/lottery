@@ -46,7 +46,7 @@ class MyBatisParticipationRepositoryTest {
             new ResourceDatabasePopulator(
                             new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
                             new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"),
-                            new ClassPathResource("db/migration/shard/V8__stale_hold_time.sql"))
+                            new ClassPathResource("db/migration/shard/V9__stale_hold_time.sql"))
                     .execute(shard);
             JdbcTemplate jdbc = new JdbcTemplate(shard);
             jdbc.execute("""

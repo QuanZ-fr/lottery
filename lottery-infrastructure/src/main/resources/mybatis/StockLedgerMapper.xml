@@ -8,10 +8,24 @@
         VALUES (#{activityId}, #{userId}, #{takeId})
     </insert>
 
-    <!-- The row lock serializes claims of the activity; 0 when every unit is claimed. -->
+    <!-- The row lock serializes claims of the activity; 0 when every unit is claimed or the ledger has not
+         started yet. -->
     <update id="countUnit">
         UPDATE activity SET stock_claimed = stock_claimed + 1
-        WHERE activity_id = #{activityId} AND stock_claimed &lt; stock_count
+        WHERE activity_id = #{activityId} AND stock_ledger_ready AND stock_claimed &lt; stock_count
+    </update>
+
+    <select id="ledgerReady" resultType="boolean" useCache="false">
+        SELECT stock_ledger_ready FROM activity WHERE activity_id = #{activityId}
+    </select>
+
+    <select id="countUnconfirmed" resultType="long" useCache="false">
+        SELECT COUNT(*) FROM activity_stock_claim WHERE activity_id = #{activityId} AND confirmed = FALSE
+    </select>
+
+    <update id="startLedger">
+        UPDATE activity SET stock_claimed = #{claimed}, stock_ledger_ready = TRUE
+        WHERE activity_id = #{activityId} AND NOT stock_ledger_ready
     </update>
 
     <delete id="deleteClaim">
