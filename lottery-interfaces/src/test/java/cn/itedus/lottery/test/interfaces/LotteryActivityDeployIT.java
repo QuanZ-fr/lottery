@@ -22,9 +22,9 @@ import javax.annotation.Resource;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class LotteryActivityDeployTest {
+public class LotteryActivityDeployIT {
 
-    private Logger logger = LoggerFactory.getLogger(LotteryActivityDeployTest.class);
+    private Logger logger = LoggerFactory.getLogger(LotteryActivityDeployIT.class);
 
     @Resource
     private ILotteryActivityDeploy lotteryActivityDeploy;

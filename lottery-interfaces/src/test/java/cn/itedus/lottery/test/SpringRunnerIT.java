@@ -31,9 +31,9 @@ import java.util.Date;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class SpringRunnerTest {
+public class SpringRunnerIT {
 
-    private Logger logger = LoggerFactory.getLogger(SpringRunnerTest.class);
+    private Logger logger = LoggerFactory.getLogger(SpringRunnerIT.class);
 
     @Resource
     private IActivityDao activityDao;

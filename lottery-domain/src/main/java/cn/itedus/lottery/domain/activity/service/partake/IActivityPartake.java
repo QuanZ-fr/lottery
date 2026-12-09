@@ -34,6 +34,8 @@ public interface IActivityPartake {
      */
     Result recordDrawOrder(DrawOrderVO drawOrder);
 
+    boolean hasRecordedDraw(String uId, Long takeId);
+
     /**
      * 锁定记录
      * @return

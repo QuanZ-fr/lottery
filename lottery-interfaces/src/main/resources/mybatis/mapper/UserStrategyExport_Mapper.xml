@@ -41,20 +41,34 @@
         WHERE u_id = #{uId}
     </select>
 
+    <select id="hasRecordedDraw" resultType="boolean" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM user_strategy_export WHERE u_id = #{uId} AND uuid = #{uuid})
+    </select>
+
+    <select id="findForDelivery" resultMap="userStrategyExportMap" useCache="false">
+        SELECT u_id, order_id, award_id, award_type, award_name, award_content, grant_state
+        FROM user_strategy_export
+        WHERE u_id = #{uId} AND order_id = #{orderId}
+        FOR UPDATE
+    </select>
+
     <update id="updateUserAwardState" parameterType="cn.itedus.lottery.infrastructure.po.UserStrategyExport">
         UPDATE user_strategy_export SET grant_state = #{grantState}, grant_date = now(), update_time = now()
-        WHERE u_id = #{uId} AND order_id = #{orderId} AND award_id = #{awardId}
+        WHERE u_id = #{uId} AND order_id = #{orderId} AND award_id = #{awardId} AND (grant_state IS NULL OR grant_state &lt;&gt; 1)
     </update>
 
     <update id="updateInvoiceMqState" parameterType="cn.itedus.lottery.infrastructure.po.UserStrategyExport">
         UPDATE user_strategy_export SET mq_state = #{mqState}, update_time = now()
-        WHERE u_id = #{uId} AND order_id = #{orderId}
+        WHERE u_id = #{uId} AND order_id = #{orderId} AND (mq_state IS NULL OR mq_state &lt;&gt; 1)
     </update>
 
     <select id="scanInvoiceMqState" resultMap="userStrategyExportMap">
         SELECT u_id, order_id, award_id, award_type, award_name, award_content
         FROM user_strategy_export
-        WHERE mq_state = 2 OR ( mq_state = 0 AND now() - create_time > 1800000 )
+        WHERE (mq_state = 2 AND update_time &lt; TIMESTAMPADD(MINUTE, -1, CURRENT_TIMESTAMP))
+           OR ((mq_state = 0 OR mq_state IS NULL) AND create_time &lt; TIMESTAMPADD(MINUTE, -5, CURRENT_TIMESTAMP))
+        ORDER BY update_time, id
+        LIMIT 100
     </select>
 
 </mapper>

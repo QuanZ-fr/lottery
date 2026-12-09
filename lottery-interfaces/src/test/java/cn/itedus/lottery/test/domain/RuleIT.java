@@ -23,9 +23,9 @@ import java.util.HashMap;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class RuleTest {
+public class RuleIT {
 
-    private Logger logger = LoggerFactory.getLogger(ActivityTest.class);
+    private Logger logger = LoggerFactory.getLogger(ActivityIT.class);
 
     @Resource
     private EngineFilter engineFilter;

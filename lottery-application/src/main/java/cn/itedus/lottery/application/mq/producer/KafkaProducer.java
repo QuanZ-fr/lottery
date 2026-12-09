@@ -50,8 +50,8 @@ public class KafkaProducer {
      */
     public ListenableFuture<SendResult<String, Object>> sendLotteryInvoice(InvoiceVO invoice) {
         String objJson = JSON.toJSONString(invoice);
-        logger.info("发送MQ消息(中奖发货单) topic：{} bizId：{} message：{}", TOPIC_INVOICE, invoice.getuId(), objJson);
-        return kafkaTemplate.send(TOPIC_INVOICE, objJson);
+        logger.debug("Publishing award invoice for order {}", invoice.getOrderId());
+        return kafkaTemplate.send(TOPIC_INVOICE, String.valueOf(invoice.getOrderId()), objJson);
     }
 
     /**

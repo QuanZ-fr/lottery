@@ -21,9 +21,9 @@ import javax.annotation.Resource;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class KafkaProducerTest {
+public class KafkaProducerIT {
 
-    private Logger logger = LoggerFactory.getLogger(KafkaProducerTest.class);
+    private Logger logger = LoggerFactory.getLogger(KafkaProducerIT.class);
 
     @Resource
     private KafkaProducer kafkaProducer;

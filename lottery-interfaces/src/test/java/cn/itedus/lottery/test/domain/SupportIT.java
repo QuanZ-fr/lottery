@@ -21,9 +21,9 @@ import java.util.Map;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class SupportTest {
+public class SupportIT {
 
-    private Logger logger = LoggerFactory.getLogger(SupportTest.class);
+    private Logger logger = LoggerFactory.getLogger(SupportIT.class);
 
     @Resource
     private Map<Constants.Ids, IIdGenerator> idGeneratorMap;

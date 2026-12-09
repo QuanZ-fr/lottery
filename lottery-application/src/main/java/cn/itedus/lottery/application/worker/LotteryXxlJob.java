@@ -1,7 +1,7 @@
 package cn.itedus.lottery.application.worker;
 
 import cn.bugstack.middleware.db.router.strategy.IDBRouterStrategy;
-import cn.itedus.lottery.application.mq.producer.KafkaProducer;
+import cn.itedus.lottery.application.mq.producer.InvoicePublisher;
 import cn.itedus.lottery.common.Constants;
 import cn.itedus.lottery.common.Result;
 import cn.itedus.lottery.domain.activity.model.vo.ActivityVO;
@@ -14,10 +14,7 @@ import com.xxl.job.core.context.XxlJobHelper;
 import com.xxl.job.core.handler.annotation.XxlJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
-import org.springframework.util.concurrent.ListenableFuture;
-import org.springframework.util.concurrent.ListenableFutureCallback;
 
 import javax.annotation.Resource;
 import java.util.Date;
@@ -49,7 +46,7 @@ public class LotteryXxlJob {
 
 
     @Resource
-    private KafkaProducer kafkaProducer;
+    private InvoicePublisher invoicePublisher;
 
     @XxlJob("lotteryActivityStateJobHandler")
     public void lotteryActivityStateJobHandler() throws Exception {
@@ -130,26 +127,7 @@ public class LotteryXxlJob {
                 List<InvoiceVO> invoiceVOList = activityPartake.scanInvoiceMqState(dbCount, i);
                 logger.info("扫描用户抽奖奖品发放MQ状态[Table = 2*4] 扫描库：{} 扫描表：{} 扫描数：{}", dbCount, i, invoiceVOList.size());
 
-                // 补偿 MQ 消息
-                for (InvoiceVO invoiceVO : invoiceVOList) {
-
-                    ListenableFuture<SendResult<String, Object>> future = kafkaProducer.sendLotteryInvoice(invoiceVO);
-                    future.addCallback(new ListenableFutureCallback<SendResult<String, Object>>() {
-
-                        @Override
-                        public void onSuccess(SendResult<String, Object> stringObjectSendResult) {
-                            // MQ 消息发送完成，更新数据库表 user_strategy_export.mq_state = 1
-                            activityPartake.updateInvoiceMqState(invoiceVO.getuId(), invoiceVO.getOrderId(), Constants.MQState.COMPLETE.getCode());
-                        }
-
-                        @Override
-                        public void onFailure(Throwable throwable) {
-                            // MQ 消息发送失败，更新数据库表 user_strategy_export.mq_state = 2 【等待定时任务扫码补偿MQ消息】
-                            activityPartake.updateInvoiceMqState(invoiceVO.getuId(), invoiceVO.getOrderId(), Constants.MQState.FAIL.getCode());
-                        }
-
-                    });
-                }
+                invoiceVOList.forEach(invoicePublisher::publish);
             }
 
         }

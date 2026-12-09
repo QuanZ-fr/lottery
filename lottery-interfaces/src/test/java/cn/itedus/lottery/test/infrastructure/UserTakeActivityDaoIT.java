@@ -21,9 +21,9 @@ import java.util.Date;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class UserTakeActivityDaoTest {
+public class UserTakeActivityDaoIT {
 
-    private Logger logger = LoggerFactory.getLogger(ActivityDaoTest.class);
+    private Logger logger = LoggerFactory.getLogger(ActivityDaoIT.class);
 
     @Resource
     private IUserTakeActivityDao userTakeActivityDao;

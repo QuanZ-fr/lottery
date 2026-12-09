@@ -18,4 +18,8 @@ public interface IDrawExec {
      */
     DrawResult doDrawExec(DrawReq req);
 
+    String selectAward(DrawReq req);
+
+    DrawResult resultForAward(DrawReq req, String awardId);
+
 }

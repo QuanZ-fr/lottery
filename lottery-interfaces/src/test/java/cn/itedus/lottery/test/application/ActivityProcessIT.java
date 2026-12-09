@@ -22,9 +22,9 @@ import javax.annotation.Resource;
  */
 @RunWith(SpringRunner.class)
 @SpringBootTest
-public class ActivityProcessTest {
+public class ActivityProcessIT {
 
-    private Logger logger = LoggerFactory.getLogger(ActivityProcessTest.class);
+    private Logger logger = LoggerFactory.getLogger(ActivityProcessIT.class);
 
     @Resource
     private IActivityDrawProcess activityProcess;

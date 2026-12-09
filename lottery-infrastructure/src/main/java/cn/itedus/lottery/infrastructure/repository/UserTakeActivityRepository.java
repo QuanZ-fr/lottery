@@ -114,6 +114,11 @@ public class UserTakeActivityRepository implements IUserTakeActivityRepository {
     }
 
     @Override
+    public boolean hasRecordedDraw(String uId, Long takeId) {
+        return userStrategyExportDao.hasRecordedDraw(uId, String.valueOf(takeId));
+    }
+
+    @Override
     public UserTakeActivityVO queryNoConsumedTakeActivityOrder(Long activityId, String uId) {
 
         UserTakeActivity userTakeActivity = new UserTakeActivity();

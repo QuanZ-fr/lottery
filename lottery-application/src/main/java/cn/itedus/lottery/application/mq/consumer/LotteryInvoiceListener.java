@@ -3,7 +3,7 @@ package cn.itedus.lottery.application.mq.consumer;
 import cn.hutool.core.lang.Assert;
 import cn.itedus.lottery.common.Constants;
 import cn.itedus.lottery.domain.activity.model.vo.InvoiceVO;
-import cn.itedus.lottery.domain.award.model.req.GoodsReq;
+import cn.itedus.lottery.domain.award.repository.IOrderRepository;
 import cn.itedus.lottery.domain.award.model.res.DistributionRes;
 import cn.itedus.lottery.domain.award.service.factory.DistributionGoodsFactory;
 import cn.itedus.lottery.domain.award.service.goods.IDistributionGoods;
@@ -18,7 +18,6 @@ import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
-import java.util.Optional;
 
 /**
  * @description: 中奖发货单监听消息
@@ -35,36 +34,33 @@ public class LotteryInvoiceListener {
     @Resource
     private DistributionGoodsFactory distributionGoodsFactory;
 
-    @KafkaListener(topics = "lottery_invoice", groupId = "lottery")
-    public void onMessage(ConsumerRecord<?, ?> record, Acknowledgment ack, @Header(KafkaHeaders.RECEIVED_TOPIC) String topic) {
-        Optional<?> message = Optional.ofNullable(record.value());
+    @Resource
+    private IOrderRepository orders;
 
-        // 1. 判断消息是否存在
-        if (!message.isPresent()) {
+    @KafkaListener(topics = "lottery_invoice", groupId = "lottery")
+    public void onMessage(ConsumerRecord<?, ?> record, Acknowledgment ack,
+                          @Header(KafkaHeaders.RECEIVED_TOPIC) String topic) {
+        if (record.value() == null) {
+            ack.acknowledge();
             return;
         }
 
-        // 2. 处理 MQ 消息
-        try {
-            // 1. 转化对象（或者你也可以重写Serializer<T>）
-            InvoiceVO invoiceVO = JSON.parseObject((String) message.get(), InvoiceVO.class);
-
-            // 2. 获取发送奖品工厂，执行发奖
-            IDistributionGoods distributionGoodsService = distributionGoodsFactory.getDistributionGoodsService(invoiceVO.getAwardType());
-            DistributionRes distributionRes = distributionGoodsService.doDistribution(new GoodsReq(invoiceVO.getuId(), invoiceVO.getOrderId(), invoiceVO.getAwardId(), invoiceVO.getAwardName(), invoiceVO.getAwardContent()));
-
-            Assert.isTrue(Constants.AwardState.SUCCESS.getCode().equals(distributionRes.getCode()), distributionRes.getInfo());
-
-            // 3. 打印日志
-            logger.info("消费MQ消息，完成 topic：{} bizId：{} 发奖结果：{}", topic, invoiceVO.getuId(), JSON.toJSONString(distributionRes));
-
-            // 4. 消息消费完成
-            ack.acknowledge();
-        } catch (Exception e) {
-            // 发奖环节失败，消息重试。所有到环节，发货、更新库，都需要保证幂等。
-            logger.error("消费MQ消息，失败 topic：{} message：{}", topic, message.get());
-            throw e;
+        InvoiceVO invoice = JSON.parseObject((String) record.value(), InvoiceVO.class);
+        if (invoice == null || invoice.getuId() == null || invoice.getuId().trim().isEmpty()
+                || invoice.getOrderId() == null || invoice.getAwardId() == null) {
+            throw new IllegalArgumentException("Invalid award invoice");
         }
-    }
 
+        orders.deliverOnce(invoice.getuId(), invoice.getOrderId(), invoice.getAwardId(), (awardType, goods) -> {
+            IDistributionGoods service = distributionGoodsFactory.getDistributionGoodsService(awardType);
+            if (service == null) {
+                throw new IllegalStateException("Unknown award type " + awardType);
+            }
+            DistributionRes result = service.doDistribution(goods);
+            Assert.isTrue(Constants.AwardState.SUCCESS.getCode().equals(result.getCode()), result.getInfo());
+        });
+
+        logger.info("Handled award invoice on {} for order {}", topic, invoice.getOrderId());
+        ack.acknowledge();
+    }
 }

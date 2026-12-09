@@ -1,5 +1,6 @@
 package cn.itedus.lottery.application.process.draw.impl;
 
+import cn.itedus.lottery.application.mq.producer.InvoicePublisher;
 import cn.itedus.lottery.application.mq.producer.KafkaProducer;
 import cn.itedus.lottery.application.process.draw.IActivityDrawProcess;
 import cn.itedus.lottery.application.process.draw.req.DrawProcessReq;
@@ -19,14 +20,14 @@ import cn.itedus.lottery.domain.rule.service.engine.EngineFilter;
 import cn.itedus.lottery.domain.strategy.model.req.DrawReq;
 import cn.itedus.lottery.domain.strategy.model.res.DrawResult;
 import cn.itedus.lottery.domain.strategy.model.vo.DrawAwardVO;
+import cn.itedus.lottery.domain.strategy.model.vo.DrawReservation;
+import cn.itedus.lottery.domain.strategy.repository.IDrawReservationRepository;
+import cn.itedus.lottery.domain.strategy.repository.IDrawReservationRepository.Outcome;
 import cn.itedus.lottery.domain.strategy.service.draw.IDrawExec;
 import cn.itedus.lottery.domain.support.ids.IIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Service;
-import org.springframework.util.concurrent.ListenableFuture;
-import org.springframework.util.concurrent.ListenableFutureCallback;
 
 import javax.annotation.Resource;
 import java.util.Map;
@@ -58,6 +59,12 @@ public class ActivityDrawProcessImpl implements IActivityDrawProcess {
     @Resource
     private KafkaProducer kafkaProducer;
 
+    @Resource
+    private IDrawReservationRepository reservations;
+
+    @Resource
+    private InvoicePublisher invoicePublisher;
+
     @Override
     public DrawProcessResult doDrawProcess(DrawProcessReq req) {
         // 1. 领取活动
@@ -80,44 +87,42 @@ public class ActivityDrawProcessImpl implements IActivityDrawProcess {
         Long strategyId = partakeResult.getStrategyId();
         Long takeId = partakeResult.getTakeId();
 
-        // 3. 执行抽奖
-        DrawResult drawResult = drawExec.doDrawExec(new DrawReq(req.getuId(), strategyId));
+        DrawReq drawReq = new DrawReq(req.getuId(), strategyId);
+        DrawReservation reservation = reservations.reserve(takeId, req.getuId(), strategyId,
+                () -> drawExec.selectAward(drawReq));
+        DrawResult drawResult = drawExec.resultForAward(drawReq, reservation.getAwardId());
+
         if (Constants.DrawState.FAIL.getCode().equals(drawResult.getDrawState())) {
-            // TODO 需要做个优化，如果用户是正常流程未中奖。那么应该扣掉当前抽奖单，修改状态为1 感谢星球伙伴 @忘谷茄茄 发现bug
-            Result result = activityPartake.lockTackActivity(req.getuId(), req.getActivityId(), takeId);
-            if (!Constants.ResponseCode.SUCCESS.getCode().equals(result.getCode())) return new DrawProcessResult(Constants.ResponseCode.UN_ERROR.getCode(), Constants.ResponseCode.UN_ERROR.getInfo());
-            return new DrawProcessResult(Constants.ResponseCode.LOSING_DRAW.getCode(), Constants.ResponseCode.LOSING_DRAW.getInfo());
-        }
-        DrawAwardVO drawAwardVO = drawResult.getDrawAwardInfo();
-
-        // 4. 结果落库
-        DrawOrderVO drawOrderVO = buildDrawOrderVO(req, strategyId, takeId, drawAwardVO);
-        Result recordResult = activityPartake.recordDrawOrder(drawOrderVO);
-        if (!Constants.ResponseCode.SUCCESS.getCode().equals(recordResult.getCode())) {
-            return new DrawProcessResult(recordResult.getCode(), recordResult.getInfo());
+            Outcome outcome = reservations.settle(reservation.getId(), ignored -> {
+                Result result = activityPartake.lockTackActivity(req.getuId(), req.getActivityId(), takeId);
+                return wasSuccessful(result) ? Outcome.RECORDED : Outcome.RELEASED;
+            });
+            return outcome == Outcome.RELEASED
+                    ? new DrawProcessResult(Constants.ResponseCode.UN_ERROR.getCode(), Constants.ResponseCode.UN_ERROR.getInfo())
+                    : new DrawProcessResult(Constants.ResponseCode.LOSING_DRAW.getCode(), Constants.ResponseCode.LOSING_DRAW.getInfo());
         }
 
-        // 5. 发送MQ，触发发奖流程
-        InvoiceVO invoiceVO = buildInvoiceVO(drawOrderVO);
-        ListenableFuture<SendResult<String, Object>> future = kafkaProducer.sendLotteryInvoice(invoiceVO);
-        future.addCallback(new ListenableFutureCallback<SendResult<String, Object>>() {
-
-            @Override
-            public void onSuccess(SendResult<String, Object> stringObjectSendResult) {
-                // 4.1 MQ 消息发送完成，更新数据库表 user_strategy_export.mq_state = 1
-                activityPartake.updateInvoiceMqState(invoiceVO.getuId(), invoiceVO.getOrderId(), Constants.MQState.COMPLETE.getCode());
+        DrawAwardVO award = drawResult.getDrawAwardInfo();
+        DrawOrderVO order = buildDrawOrderVO(req, strategyId, takeId, award);
+        Outcome outcome = reservations.settle(reservation.getId(), ignored -> {
+            if (wasSuccessful(activityPartake.recordDrawOrder(order))) {
+                return Outcome.RECORDED;
             }
-
-            @Override
-            public void onFailure(Throwable throwable) {
-                // 4.2 MQ 消息发送失败，更新数据库表 user_strategy_export.mq_state = 2 【等待定时任务扫码补偿MQ消息】
-                activityPartake.updateInvoiceMqState(invoiceVO.getuId(), invoiceVO.getOrderId(), Constants.MQState.FAIL.getCode());
-            }
-
+            // The shard might have committed during an earlier attempt before the reservation was confirmed.
+            return activityPartake.hasRecordedDraw(req.getuId(), takeId) ? Outcome.CONFIRMED : Outcome.RELEASED;
         });
+        if (outcome == Outcome.RELEASED) {
+            return new DrawProcessResult(Constants.ResponseCode.NO_UPDATE.getCode(), Constants.ResponseCode.NO_UPDATE.getInfo());
+        }
 
-        // 6. 返回结果
-        return new DrawProcessResult(Constants.ResponseCode.SUCCESS.getCode(), Constants.ResponseCode.SUCCESS.getInfo(), drawAwardVO);
+        if (outcome == Outcome.RECORDED) {
+            invoicePublisher.publish(buildInvoiceVO(order));
+        }
+        return new DrawProcessResult(Constants.ResponseCode.SUCCESS.getCode(), Constants.ResponseCode.SUCCESS.getInfo(), award);
+    }
+
+    private boolean wasSuccessful(Result result) {
+        return Constants.ResponseCode.SUCCESS.getCode().equals(result.getCode());
     }
 
     @Override

@@ -1,27 +1,23 @@
 package cn.itedus.lottery.domain.award.service.goods;
 
-import cn.itedus.lottery.domain.award.repository.IOrderRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import cn.itedus.lottery.common.Constants;
+import cn.itedus.lottery.domain.award.model.req.GoodsReq;
+import cn.itedus.lottery.domain.award.model.res.DistributionRes;
 
-import javax.annotation.Resource;
+public abstract class DistributionBase implements IDistributionGoods {
 
-/**
- * @description: 配送货物基础共用类
- * @author: 小傅哥，微信：fustack
- * @date: 2021/9/4
- * @github: https://github.com/fuzhengwei
- * @Copyright: 公众号：bugstack虫洞栈 | 博客：https://bugstack.cn - 沉淀、分享、成长，让自己和他人都能有所收获！
- */
-public class DistributionBase {
+    private final PrizeFulfillment fulfillment;
+    private final Constants.AwardType type;
 
-    protected Logger logger = LoggerFactory.getLogger(DistributionBase.class);
-
-    @Resource
-    private IOrderRepository awardRepository;
-
-    protected void updateUserAwardState(String uId, Long orderId, String awardId, Integer grantState) {
-        awardRepository.updateUserAwardState(uId, orderId, awardId, grantState);
+    protected DistributionBase(PrizeFulfillment fulfillment, Constants.AwardType type) {
+        this.fulfillment = fulfillment;
+        this.type = type;
     }
 
+    @Override
+    public final DistributionRes doDistribution(GoodsReq goods) {
+        fulfillment.deliver(type, goods);
+        return new DistributionRes(goods.getuId(), Constants.AwardState.SUCCESS.getCode(),
+                Constants.AwardState.SUCCESS.getInfo());
+    }
 }
