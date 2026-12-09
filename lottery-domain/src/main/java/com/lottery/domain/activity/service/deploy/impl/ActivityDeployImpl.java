@@ -19,9 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 import jakarta.annotation.Resource;
 import java.util.List;
 
-/**
- * 部署活动配置服务
- */
 @Service
 public class ActivityDeployImpl implements IActivityDeploy {
 
@@ -33,26 +30,26 @@ public class ActivityDeployImpl implements IActivityDeploy {
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void createActivity(ActivityConfigReq req) {
-        logger.info("创建活动配置开始，activityId：{}", req.getActivityId());
+        logger.info("Creating activity {}", req.getActivityId());
         ActivityConfigRich activityConfigRich = req.getActivityConfigRich();
         try {
-            // 添加活动配置
+            // Activity
             ActivityVO activity = activityConfigRich.getActivity();
             activityRepository.addActivity(activity);
 
-            // 添加奖品配置
+            // Awards
             List<AwardVO> awardList = activityConfigRich.getAwardList();
             activityRepository.addAward(awardList);
 
-            // 添加策略配置
+            // Strategy
             StrategyVO strategy = activityConfigRich.getStrategy();
             activityRepository.addStrategy(strategy);
 
-            // 添加策略明细配置
+            // Strategy details
             List<StrategyDetailVO> strategyDetailList = activityConfigRich.getStrategy().getStrategyDetailList();
             activityRepository.addStrategyDetailList(strategyDetailList);
 
-            logger.info("创建活动配置完成，activityId：{}", req.getActivityId());
+            logger.info("Activity {} created", req.getActivityId());
         } catch (DuplicateKeyException e) {
             logger.error("Cannot create activity {}: duplicate key", req.getActivityId(), e);
             throw e;
@@ -61,7 +58,7 @@ public class ActivityDeployImpl implements IActivityDeploy {
 
     @Override
     public void updateActivity(ActivityConfigReq req) {
-        // TODO: 非核心功能后续补充
+        // TODO: not needed for the draw flow yet
     }
 
     @Override

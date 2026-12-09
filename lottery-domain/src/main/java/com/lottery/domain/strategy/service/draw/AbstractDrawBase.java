@@ -12,9 +12,6 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 定义抽象抽奖过程，模板模式
- */
 public abstract class AbstractDrawBase extends DrawStrategySupport implements IDrawExec {
 
     private Logger logger = LoggerFactory.getLogger(AbstractDrawBase.class);
@@ -47,32 +44,19 @@ public abstract class AbstractDrawBase extends DrawStrategySupport implements ID
         return buildDrawResult(req.getuId(), req.getStrategyId(), awardId, strategy);
     }
 
-    /**
-     * 获取不在抽奖范围内的列表，包括：奖品库存为空、风控策略、临时调整等，这类数据是含有业务逻辑的，所以需要由具体的实现方决定
-     *
-     * @param strategyId 策略ID
-     * @return 排除的奖品ID集合
-     */
     protected abstract List<String> queryExcludeAwardIds(Long strategyId);
 
-    /**
-     * 校验抽奖策略是否已经初始化到内存
-     *
-     * @param strategyId         抽奖策略ID
-     * @param strategyMode       抽奖策略模式
-     * @param strategyDetailList 抽奖策略详情
-     */
     private void checkAndInitRateData(Long strategyId, Integer strategyMode, List<StrategyDetailBriefVO> strategyDetailList) {
 
-        // 根据抽奖策略模式，获取对应的抽奖服务
+        // Pick the draw algorithm for the strategy mode
         IDrawAlgorithm drawAlgorithm = drawAlgorithmGroup.get(strategyMode);
 
-        // 判断已处理过的的数据
+        // Skip strategies that are already initialised
         if (drawAlgorithm.isExist(strategyId)) {
             return;
         }
 
-        // 解析并初始化中奖概率数据到散列表
+        // Build the probability lookup table
         List<AwardRateVO> awardRateInfoList = new ArrayList<>(strategyDetailList.size());
         for (StrategyDetailBriefVO strategyDetail : strategyDetailList) {
             awardRateInfoList.add(new AwardRateVO(strategyDetail.getAwardId(), strategyDetail.getAwardRate()));
@@ -82,17 +66,9 @@ public abstract class AbstractDrawBase extends DrawStrategySupport implements ID
 
     }
 
-    /**
-     * 包装抽奖结果
-     *
-     * @param uId        用户ID
-     * @param strategyId 策略ID
-     * @param awardId    奖品ID，null 情况：并发抽奖情况下，库存临界值1 -> 0，会有用户中奖结果为 null
-     * @return 中奖结果
-     */
     private DrawResult buildDrawResult(String uId, Long strategyId, String awardId, StrategyBriefVO strategy) {
         if (null == awardId) {
-            logger.info("执行策略抽奖完成【未中奖】，用户：{} 策略ID：{}", uId, strategyId);
+            logger.info("Draw finished without prize: uId={} strategyId={}", uId, strategyId);
             return new DrawResult(uId, strategyId, Constants.DrawState.FAIL.getCode());
         }
 
@@ -101,7 +77,7 @@ public abstract class AbstractDrawBase extends DrawStrategySupport implements ID
         drawAwardInfo.setStrategyMode(strategy.getStrategyMode());
         drawAwardInfo.setGrantType(strategy.getGrantType());
         drawAwardInfo.setGrantDate(strategy.getGrantDate());
-        logger.info("执行策略抽奖完成【已中奖】，用户：{} 策略ID：{} 奖品ID：{} 奖品名称：{}", uId, strategyId, awardId, award.getAwardName());
+        logger.info("Draw won: uId={} strategyId={} awardId={} award={}", uId, strategyId, awardId, award.getAwardName());
 
         return new DrawResult(uId, strategyId, Constants.DrawState.SUCCESS.getCode(), drawAwardInfo);
     }

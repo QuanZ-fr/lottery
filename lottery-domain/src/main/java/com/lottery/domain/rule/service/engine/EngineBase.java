@@ -12,34 +12,31 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 
-/**
- * 规则引擎基础类
- */
 public abstract class EngineBase extends EngineConfig implements EngineFilter {
 
     private Logger logger = LoggerFactory.getLogger(EngineBase.class);
 
     @Override
     public EngineResult process(DecisionMatterReq matter) {
-        throw new RuntimeException("未实现规则引擎服务");
+        throw new UnsupportedOperationException("Rule engine is not implemented");
     }
 
     protected TreeNodeVO engineDecisionMaker(TreeRuleRich treeRuleRich, DecisionMatterReq matter) {
         TreeRootVO treeRoot = treeRuleRich.getTreeRoot();
         Map<Long, TreeNodeVO> treeNodeMap = treeRuleRich.getTreeNodeMap();
 
-        // 规则树根ID
+        // Root node id
         Long rootNodeId = treeRoot.getTreeRootNodeId();
         TreeNodeVO treeNodeInfo = treeNodeMap.get(rootNodeId);
 
-        // 节点类型[NodeType]；1子叶、2果实
+        // Node type: 1 = branch, 2 = leaf (result)
         while (Constants.NodeType.STEM.equals(treeNodeInfo.getNodeType())) {
             String ruleKey = treeNodeInfo.getRuleKey();
             LogicFilter logicFilter = logicFilterMap.get(ruleKey);
             String matterValue = logicFilter.matterValue(matter);
             Long nextNode = logicFilter.filter(matterValue, treeNodeInfo.getTreeNodeLineInfoList());
             treeNodeInfo = treeNodeMap.get(nextNode);
-            logger.info("决策树引擎=>{} userId：{} treeId：{} treeNode：{} ruleKey：{} matterValue：{}", treeRoot.getTreeName(), matter.getUserId(), matter.getTreeId(), treeNodeInfo.getTreeNodeId(), ruleKey, matterValue);
+            logger.info("Rule tree {}: userId={} treeId={} node={} ruleKey={} value={}", treeRoot.getTreeName(), matter.getUserId(), matter.getTreeId(), treeNodeInfo.getTreeNodeId(), ruleKey, matterValue);
         }
 
         return treeNodeInfo;

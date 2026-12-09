@@ -2,11 +2,8 @@ package com.lottery.application.process.draw.res;
 
 import com.lottery.common.Result;
 
-/**
- * */
 public class RuleQuantificationCrowdResult extends Result {
 
-    /** 活动ID */
     private Long activityId;
 
     public RuleQuantificationCrowdResult(String code, String info) {

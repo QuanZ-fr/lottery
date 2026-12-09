@@ -6,9 +6,6 @@ import com.lottery.domain.rule.model.vo.TreeNodeLineVO;
 
 import java.util.List;
 
-/**
- * 规则基础抽象类
- */
 public abstract class BaseLogic implements LogicFilter {
 
     @Override
@@ -21,11 +18,6 @@ public abstract class BaseLogic implements LogicFilter {
         return Constants.Global.TREE_NULL_NODE;
     }
 
-    /**
-     * 获取规则比对值
-     * @param decisionMatter 决策物料
-     * @return 比对值
-     */
     @Override
     public abstract String matterValue(DecisionMatterReq decisionMatter);
 

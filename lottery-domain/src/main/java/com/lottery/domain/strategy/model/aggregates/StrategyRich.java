@@ -5,24 +5,12 @@ import com.lottery.domain.strategy.model.vo.StrategyDetailBriefVO;
 
 import java.util.List;
 
-/**
- * 抽奖策略聚合对象
- */
 public class StrategyRich {
 
-    /**
-     * 策略ID
-     */
     private Long strategyId;
 
-    /**
-     * 策略配置
-     */
     private StrategyBriefVO strategy;
 
-    /**
-     * 策略明细
-     */
     private List<StrategyDetailBriefVO> strategyDetailList;
 
     public StrategyRich() {

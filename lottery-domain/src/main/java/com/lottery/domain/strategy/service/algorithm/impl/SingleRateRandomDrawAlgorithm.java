@@ -7,9 +7,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/**
- * 单项随机概率抽奖，抽到一个已经排掉的奖品则未中奖
- */
 @Component("singleRateRandomDrawAlgorithm")
 @Strategy(strategyMode = Constants.StrategyMode.SINGLE)
 public class SingleRateRandomDrawAlgorithm extends BaseAlgorithm {
@@ -17,18 +14,17 @@ public class SingleRateRandomDrawAlgorithm extends BaseAlgorithm {
     @Override
     public String randomDraw(Long strategyId, List<String> excludeAwardIds) {
 
-        // 获取策略对应的元祖
+        // Lookup table of the strategy
         String[] rateTuple = super.rateTupleMap.get(strategyId);
         assert rateTuple != null;
 
-        // 随机索引
+        // Random index
         int randomVal = this.generateSecureRandomIntCode(100);
         int idx = super.hashIdx(randomVal);
 
-        // 返回结果
         String awardId = rateTuple[idx];
 
-        // 如果中奖ID命中排除奖品列表，则返回NULL
+        // The drawn award is out of stock or excluded: no prize
         if (excludeAwardIds.contains(awardId)) {
             return null;
         }

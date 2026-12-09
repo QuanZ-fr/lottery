@@ -17,4 +17,5 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B verify
+      # Unit tests plus the Testcontainers end-to-end test (Docker is available on GitHub runners).
+      - run: ./mvnw -B verify -Pintegration

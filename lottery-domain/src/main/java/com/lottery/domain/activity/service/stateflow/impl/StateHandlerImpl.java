@@ -6,9 +6,6 @@ import com.lottery.domain.activity.service.stateflow.IStateHandler;
 import com.lottery.domain.activity.service.stateflow.StateConfig;
 import org.springframework.stereotype.Service;
 
-/**
- * 状态处理服务
- */
 @Service
 public class StateHandlerImpl extends StateConfig implements IStateHandler {
 

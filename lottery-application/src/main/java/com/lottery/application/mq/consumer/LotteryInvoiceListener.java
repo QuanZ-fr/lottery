@@ -17,9 +17,6 @@ import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
 
-/**
- * 中奖发货单监听消息
- */
 @Component
 public class LotteryInvoiceListener {
 

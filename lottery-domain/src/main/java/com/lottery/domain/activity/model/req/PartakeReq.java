@@ -2,16 +2,10 @@ package com.lottery.domain.activity.model.req;
 
 import java.util.Date;
 
-/**
- * 参与活动请求
- */
 public class PartakeReq {
 
-    /** 用户ID */
     private String uId;
-    /** 活动ID */
     private Long activityId;
-    /** 活动领取时间 */
     private Date partakeDate;
 
     public PartakeReq() {

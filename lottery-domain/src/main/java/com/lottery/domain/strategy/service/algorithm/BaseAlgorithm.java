@@ -9,43 +9,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 共用的算法逻辑抽象类
- */
 public abstract class BaseAlgorithm implements IDrawAlgorithm {
 
-    /**
-     * 斐波那契散列增量，逻辑：黄金分割点：(√5 - 1) / 2 = 0.6180339887，Math.pow(2, 32) * 0.6180339887 = 0x61c88647
-     */
     private final int HASH_INCREMENT = 0x61c88647;
 
-    /**
-     * 数组初始化长度 128，保证数据填充时不发生碰撞的最小初始化值
-     */
     private final int RATE_TUPLE_LENGTH = 128;
 
-    /**
-     * 存放概率与奖品对应的散列结果，strategyId -> rateTuple
-     */
     protected Map<Long, String[]> rateTupleMap = new ConcurrentHashMap<>();
 
-    /**
-     * 奖品区间概率值，strategyId -> [awardId->begin、awardId->end]
-     */
     protected Map<Long, List<AwardRateVO>> awardRateInfoMap = new ConcurrentHashMap<>();
 
     @Override
     public synchronized void initRateTuple(Long strategyId, Integer strategyMode, List<AwardRateVO> awardRateInfoList) {
 
-        // 前置判断
         if (isExist(strategyId)){
             return;
         }
 
-        // 保存奖品概率信息
+        // Keep the award probabilities
         awardRateInfoMap.put(strategyId, awardRateInfoList);
 
-        // 非单项概率，不必存入缓存，因为这部分抽奖算法需要实时处理中奖概率。
+        // The overall-probability algorithm recomputes rates on each draw, so it needs no lookup table
         if (!Constants.StrategyMode.SINGLE.getCode().equals(strategyMode)) {
             return;
         }
@@ -56,7 +40,7 @@ public abstract class BaseAlgorithm implements IDrawAlgorithm {
         for (AwardRateVO awardRateInfo : awardRateInfoList) {
             int rateVal = awardRateInfo.getAwardRate().multiply(new BigDecimal(100)).intValue();
 
-            // 循环填充概率范围值
+            // Fill the lookup table with each award's share of the probability range
             for (int i = cursorVal + 1; i <= (rateVal + cursorVal); i++) {
                 rateTuple[hashIdx(i)] = awardRateInfo.getAwardId();
             }
@@ -71,22 +55,11 @@ public abstract class BaseAlgorithm implements IDrawAlgorithm {
         return awardRateInfoMap.containsKey(strategyId);
     }
 
-    /**
-     * 斐波那契（Fibonacci）散列法，计算哈希索引下标值
-     *
-     * @param val 值
-     * @return 索引
-     */
     protected int hashIdx(int val) {
         int hashCode = val * HASH_INCREMENT + HASH_INCREMENT;
         return hashCode & (RATE_TUPLE_LENGTH - 1);
     }
 
-    /**
-     * 生成百位随机抽奖码
-     *
-     * @return 随机值
-     */
     protected int generateSecureRandomIntCode(int bound) {
         return new SecureRandom().nextInt(bound) + 1;
     }

@@ -8,9 +8,6 @@ import jakarta.annotation.Resource;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 状态流转配置
- */
 public class StateConfig {
 
     @Resource

@@ -20,9 +20,6 @@ import jakarta.annotation.Resource;
 import java.util.Date;
 import java.util.List;
 
-/**
- * 活动参与功能实现
- */
 @Service
 public class ActivityPartakeImpl extends BaseActivityPartake {
 
@@ -53,28 +50,28 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
 
     @Override
     protected Result checkActivityBill(PartakeReq partake, ActivityBillVO bill) {
-        // 校验：活动状态
+        // State
         if (!Constants.ActivityState.DOING.getCode().equals(bill.getState())) {
-            logger.warn("活动当前状态非可用 state：{}", bill.getState());
-            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动当前状态非可用");
+            logger.warn("Activity is not running, state={}", bill.getState());
+            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is not running");
         }
 
-        // 校验：活动日期
+        // Time window
         if (bill.getBeginDateTime().after(partake.getPartakeDate()) || bill.getEndDateTime().before(partake.getPartakeDate())) {
-            logger.warn("活动时间范围非可用 beginDateTime：{} endDateTime：{}", bill.getBeginDateTime(), bill.getEndDateTime());
-            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动时间范围非可用");
+            logger.warn("Activity is outside its time window, begin={} end={}", bill.getBeginDateTime(), bill.getEndDateTime());
+            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is outside its time window");
         }
 
-        // 校验：活动库存
+        // Stock
         if (bill.getStockSurplusCount() <= 0) {
-            logger.warn("活动剩余库存非可用 stockSurplusCount：{}", bill.getStockSurplusCount());
-            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动剩余库存非可用");
+            logger.warn("Activity out of stock, stockSurplusCount={}", bill.getStockSurplusCount());
+            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is out of stock");
         }
 
-        // 校验：个人库存 - 个人活动剩余可领取次数
+        // Personal limit
         if (null != bill.getUserTakeLeftCount() && bill.getUserTakeLeftCount() <= 0) {
-            logger.warn("个人领取次数非可用 userTakeLeftCount：{}", bill.getUserTakeLeftCount());
-            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "个人领取次数非可用");
+            logger.warn("No participations left for the user, userTakeLeftCount={}", bill.getUserTakeLeftCount());
+            return Result.buildResult(Constants.ResponseCode.UN_ERROR, "No participations left for this user");
         }
 
         return Result.buildSuccessResult();
@@ -84,7 +81,7 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
     protected Result subtractionActivityStock(PartakeReq req) {
         int count = activityRepository.subtractionActivityStock(req.getActivityId());
         if (0 == count) {
-            logger.error("扣减活动库存失败 activityId：{}", req.getActivityId());
+            logger.error("Cannot decrease activity stock, activityId={}", req.getActivityId());
             return Result.buildResult(Constants.ResponseCode.NO_UPDATE);
         }
         return Result.buildSuccessResult();
@@ -106,19 +103,19 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
             dbRouter.route(partake.getuId());
             return transactionTemplate.execute(status -> {
                 try {
-                    // 扣减个人已参与次数
+                    // Decrease the remaining personal participations
                     int updateCount = userTakeActivityRepository.subtractionLeftCount(bill.getActivityId(), bill.getActivityName(), bill.getTakeCount(), bill.getUserTakeLeftCount(), partake.getuId());
                     if (0 == updateCount) {
                         status.setRollbackOnly();
-                        logger.error("领取活动，扣减个人已参与次数失败 activityId：{} uId：{}", partake.getActivityId(), partake.getuId());
+                        logger.error("Cannot take part: personal participation count not updated, activityId={} uId={}", partake.getActivityId(), partake.getuId());
                         return Result.buildResult(Constants.ResponseCode.NO_UPDATE);
                     }
 
-                    // 写入领取活动记录
+                    // Insert the participation record
                     userTakeActivityRepository.takeActivity(bill.getActivityId(), bill.getActivityName(), bill.getStrategyId(), bill.getTakeCount(), bill.getUserTakeLeftCount(), partake.getuId(), partake.getPartakeDate(), takeId);
                 } catch (DuplicateKeyException e) {
                     status.setRollbackOnly();
-                    logger.error("领取活动，唯一索引冲突 activityId：{} uId：{}", partake.getActivityId(), partake.getuId(), e);
+                    logger.error("Cannot take part: duplicate key, activityId={} uId={}", partake.getActivityId(), partake.getuId(), e);
                     return Result.buildResult(Constants.ResponseCode.INDEX_DUP);
                 }
                 return Result.buildSuccessResult();
@@ -134,19 +131,19 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
             dbRouter.route(drawOrder.getuId());
             return drawOrderTransaction.execute(status -> {
                 try {
-                    // 锁定活动领取记录
+                    // Mark the participation as consumed
                     int lockCount = userTakeActivityRepository.lockTackActivity(drawOrder.getuId(), drawOrder.getActivityId(), drawOrder.getTakeId());
                     if (0 == lockCount) {
                         status.setRollbackOnly();
-                        logger.error("记录中奖单，个人参与活动抽奖已消耗完 activityId：{} uId：{}", drawOrder.getActivityId(), drawOrder.getuId());
+                        logger.error("Cannot record winning order: participation already consumed, activityId={} uId={}", drawOrder.getActivityId(), drawOrder.getuId());
                         return Result.buildResult(Constants.ResponseCode.NO_UPDATE);
                     }
 
-                    // 保存抽奖信息
+                    // Save the winning order
                     userTakeActivityRepository.saveUserStrategyExport(drawOrder);
                 } catch (DuplicateKeyException e) {
                     status.setRollbackOnly();
-                    logger.error("记录中奖单，唯一索引冲突 activityId：{} uId：{}", drawOrder.getActivityId(), drawOrder.getuId(), e);
+                    logger.error("Cannot record winning order: duplicate key, activityId={} uId={}", drawOrder.getActivityId(), drawOrder.getuId(), e);
                     return Result.buildResult(Constants.ResponseCode.INDEX_DUP);
                 }
                 return Result.buildSuccessResult();
@@ -174,16 +171,16 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
             dbRouter.route(uId);
             return drawOrderTransaction.execute(status -> {
                 try {
-                    // 锁定活动领取记录
+                    // Mark the participation as consumed
                     int lockCount = userTakeActivityRepository.lockTackActivity(uId, activityId, takeId);
                     if (0 == lockCount) {
                         status.setRollbackOnly();
-                        logger.error("记录未中奖，个人参与活动抽奖已消耗完 activityId：{} uId：{}", activityId, uId);
+                        logger.error("Cannot record losing draw: participation already consumed, activityId={} uId={}", activityId, uId);
                         return Result.buildResult(Constants.ResponseCode.NO_UPDATE);
                     }
                 } catch (DuplicateKeyException e) {
                     status.setRollbackOnly();
-                    logger.error("记录未中奖，唯一索引冲突 activityId：{} uId：{}", activityId, uId, e);
+                    logger.error("Cannot record losing draw: duplicate key, activityId={} uId={}", activityId, uId, e);
                     return Result.buildResult(Constants.ResponseCode.INDEX_DUP);
                 }
                 return Result.buildSuccessResult();
@@ -203,7 +200,6 @@ public class ActivityPartakeImpl extends BaseActivityPartake {
         try {
             dbRouter.routeTo(dbCount, tbCount);
 
-            // 查询数据
             return userTakeActivityRepository.scanInvoiceMqState();
         } finally {
             dbRouter.clear();

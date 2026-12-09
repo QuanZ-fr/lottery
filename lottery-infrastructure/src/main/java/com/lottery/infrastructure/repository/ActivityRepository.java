@@ -23,8 +23,6 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
-/**
- * */
 @Repository
 public class ActivityRepository implements IActivityRepository {
 
@@ -64,7 +62,7 @@ public class ActivityRepository implements IActivityRepository {
 
         activityDao.insert(req);
 
-        // 设置活动库存 KEY
+        // Start the Redis stock counter at zero
         stockCache.resetUsed(Constants.RedisKey.KEY_LOTTERY_ACTIVITY_STOCK_COUNT(activity.getActivityId()));
     }
 
@@ -121,19 +119,17 @@ public class ActivityRepository implements IActivityRepository {
     @Override
     public ActivityBillVO queryActivityBill(PartakeReq req) {
 
-        // 查询活动信息
         Activity activity = activityDao.queryActivityById(req.getActivityId());
 
-        // 从缓存中获取库存
+        // Used stock comes from the Redis counter when it exists
         Long usedStockCount = stockCache.used(Constants.RedisKey.KEY_LOTTERY_ACTIVITY_STOCK_COUNT(req.getActivityId()));
 
-        // 查询领取次数
+        // Remaining participations of the user
         UserTakeActivityCount userTakeActivityCountReq = new UserTakeActivityCount();
         userTakeActivityCountReq.setuId(req.getuId());
         userTakeActivityCountReq.setActivityId(req.getActivityId());
         UserTakeActivityCount userTakeActivityCount = userTakeActivityCountDao.queryUserTakeActivityCount(userTakeActivityCountReq);
 
-        // 封装结果信息
         ActivityBillVO activityBillVO = new ActivityBillVO();
         activityBillVO.setuId(req.getuId());
         activityBillVO.setActivityId(req.getActivityId());
@@ -175,26 +171,26 @@ public class ActivityRepository implements IActivityRepository {
     @Override
     public StockResult subtractionActivityStockByRedis(String uId, Long activityId, Integer stockCount, Date endDateTime) {
 
-        //  1. 获取抽奖活动库存 Key
+        // 1. Stock counter key of the activity
         String stockKey = Constants.RedisKey.KEY_LOTTERY_ACTIVITY_STOCK_COUNT(activityId);
 
-        // 2. 扣减库存，目前占用库存数。「给incr的结果加一层分段锁，在不影响性能的情况下，会可靠。以往压测tps 2500 ~ 5000 计算结果 1 + 100万，最终结果不是100万，不过可能因环境导致」
+        // 2. INCR is atomic: its result is the number of the stock unit this request gets
         int stockUsedCount = (int) stockCache.take(stockKey);
 
-        // 3. 超出库存判断，进行恢复原始库存
+        // 3. Over the stock: give the unit back
         if (stockUsedCount > stockCount) {
             stockCache.giveBack(stockKey);
             return new StockResult(Constants.ResponseCode.OUT_OF_STOCK.getCode(), Constants.ResponseCode.OUT_OF_STOCK.getInfo());
         }
 
-        // 4. 以活动库存占用编号，生成对应加锁Key，细化锁的颗粒度
+        // 4. One lock key per stock unit, so requests only compete for the same unit
         String stockTokenKey = Constants.RedisKey.KEY_LOTTERY_ACTIVITY_STOCK_COUNT_TOKEN(activityId, stockUsedCount);
 
-        // 5. 使用 Redis.setNx 加一个分布式锁；以活动结束时间，设定锁的有效时间。个人占用的锁，不需要被释放。
+        // 5. SET NX with a TTL until the activity ends: the unit can only be handed out once and is never released
         Duration untilEnd = Duration.ofMillis(Math.max(1, endDateTime.getTime() - System.currentTimeMillis()));
         boolean lockToken = stockCache.claim(stockTokenKey, untilEnd);
         if (!lockToken) {
-            logger.info("抽奖活动{}用户秒杀{}扣减库存，分布式锁失败：{}", activityId, uId, stockTokenKey);
+            logger.info("Stock unit already claimed: activityId={} uId={} key={}", activityId, uId, stockTokenKey);
             return new StockResult(Constants.ResponseCode.ERR_TOKEN.getCode(), Constants.ResponseCode.ERR_TOKEN.getInfo());
         }
 
@@ -206,7 +202,7 @@ public class ActivityRepository implements IActivityRepository {
         if (null == tokenKey) {
             return;
         }
-        // 删除分布式锁 Key
+        // Release the stock unit
         stockCache.release(tokenKey);
     }
 

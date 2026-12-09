@@ -7,9 +7,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 
-/**
- * 抽奖过程方法实现
- */
 @Service("drawExec")
 public class DrawExecImpl extends AbstractDrawBase {
 

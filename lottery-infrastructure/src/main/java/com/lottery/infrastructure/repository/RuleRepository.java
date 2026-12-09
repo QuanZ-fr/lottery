@@ -20,9 +20,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 规则信息仓储服务
- */
 @Repository
 public class RuleRepository implements IRuleRepository {
 
@@ -36,14 +33,14 @@ public class RuleRepository implements IRuleRepository {
     @Override
     public TreeRuleRich queryTreeRuleRich(Long treeId) {
 
-        // 规则树
+        // Rule tree
         RuleTree ruleTree = ruleTreeDao.queryRuleTreeByTreeId(treeId);
         TreeRootVO treeRoot = new TreeRootVO();
         treeRoot.setTreeId(ruleTree.getId());
         treeRoot.setTreeRootNodeId(ruleTree.getTreeRootNodeId());
         treeRoot.setTreeName(ruleTree.getTreeName());
 
-        // 树节点->树连接线
+        // Node -> outgoing lines
         Map<Long, TreeNodeVO> treeNodeMap = new HashMap<>();
         List<RuleTreeNode> ruleTreeNodeList = ruleTreeNodeDao.queryRuleTreeNodeList(treeId);
         for (RuleTreeNode treeNode : ruleTreeNodeList) {

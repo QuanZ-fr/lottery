@@ -22,9 +22,6 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
-/**
- * 用户参与活动仓储
- */
 @Repository
 public class UserTakeActivityRepository implements IUserTakeActivityRepository {
 
@@ -122,7 +119,7 @@ public class UserTakeActivityRepository implements IUserTakeActivityRepository {
         userTakeActivity.setActivityId(activityId);
         UserTakeActivity noConsumedTakeActivityOrder = userTakeActivityDao.queryNoConsumedTakeActivityOrder(userTakeActivity);
 
-        // 未查询到符合的领取单，直接返回 NULL
+        // No unfinished participation
         if (null == noConsumedTakeActivityOrder) {
             return null;
         }
@@ -147,9 +144,8 @@ public class UserTakeActivityRepository implements IUserTakeActivityRepository {
 
     @Override
     public List<InvoiceVO> scanInvoiceMqState() {
-        // 查询发送MQ失败和超时30分钟，未发送MQ的数据
+        // Orders whose Kafka send failed, or never happened within 30 minutes
         List<UserStrategyExport> userStrategyExportList = userStrategyExportDao.scanInvoiceMqState();
-        // 转换对象
         List<InvoiceVO> invoiceVOList = new ArrayList<>(userStrategyExportList.size());
         for (UserStrategyExport userStrategyExport : userStrategyExportList) {
             InvoiceVO invoiceVO = new InvoiceVO();

@@ -5,47 +5,44 @@ import com.lottery.common.Result;
 import com.lottery.domain.activity.service.stateflow.AbstractState;
 import org.springframework.stereotype.Component;
 
-/**
- * 审核拒绝状态
- */
 @Component
 public class RefuseState extends AbstractState {
 
     @Override
     public Result arraignment(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "已审核状态不可重复提审");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A reviewed activity cannot be resubmitted");
     }
 
     @Override
     public Result checkPass(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "已审核状态不可重复审核");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is already reviewed");
     }
 
     @Override
     public Result checkRefuse(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动审核拒绝不可重复审核");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is already rejected");
     }
 
     @Override
     public Result checkRevoke(Long activityId, Enum<Constants.ActivityState> currentState) {
         boolean isSuccess = activityRepository.alterStatus(activityId, currentState, Constants.ActivityState.EDIT);
-        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "撤销审核完成") : Result.buildErrorResult("活动状态变更失败");
+        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "Review withdrawn") : Result.buildErrorResult("Activity state change failed");
     }
 
     @Override
     public Result close(Long activityId, Enum<Constants.ActivityState> currentState) {
         boolean isSuccess = activityRepository.alterStatus(activityId, currentState, Constants.ActivityState.CLOSE);
-        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "活动审核关闭完成") : Result.buildErrorResult("活动状态变更失败");
+        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "Activity closed") : Result.buildErrorResult("Activity state change failed");
     }
 
     @Override
     public Result open(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "非关闭活动不可开启");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Only a closed activity can be opened");
     }
 
     @Override
     public Result doing(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "审核拒绝不可执行活动为进行中");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A rejected activity cannot start");
     }
 
 }

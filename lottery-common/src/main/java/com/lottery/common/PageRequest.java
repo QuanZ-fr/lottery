@@ -1,28 +1,13 @@
 package com.lottery.common;
 
-/**
- * 分页类
- */
 public class PageRequest {
 
-    /**
-     * 开始 limit 第1个入参
-     */
     private int pageBegin = 0;
 
-    /**
-     * 开始 limit 第2个入参
-     */
     private int pageEnd = 0;
 
-    /**
-     * 页数
-     */
     private int page;
 
-    /**
-     * 行数
-     */
     private int rows;
 
     public PageRequest() {

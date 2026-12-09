@@ -5,9 +5,6 @@ import com.lottery.domain.award.service.goods.DistributionBase;
 import com.lottery.domain.award.service.goods.PrizeFulfillment;
 import org.springframework.stereotype.Component;
 
-/**
- * 优惠券商品
- */
 @Component
 public class CouponGoods extends DistributionBase {
 

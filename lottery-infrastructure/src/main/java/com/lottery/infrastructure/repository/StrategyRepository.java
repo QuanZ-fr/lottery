@@ -19,9 +19,6 @@ import jakarta.annotation.Resource;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 策略表仓储服务
- */
 @Repository
 public class StrategyRepository implements IStrategyRepository {
 
@@ -67,8 +64,6 @@ public class StrategyRepository implements IStrategyRepository {
 
         Award award = awardDao.queryAwardInfo(awardId);
 
-        // 可以使用 BeanUtils.copyProperties(award, awardBriefVO)、或者基于ASM实现的Bean-Mapping，但在效率上最好的依旧是硬编码
-        // 以使用自研 vo2dto 插件，帮助生成 x.set(y.get) 插件安装包：https://github.com/fuzhengwei/guide-idea-plugin/releases/tag/v2.0.2
 
         AwardBriefVO awardBriefVO = new AwardBriefVO();
         awardBriefVO.setAwardId(award.getAwardId());

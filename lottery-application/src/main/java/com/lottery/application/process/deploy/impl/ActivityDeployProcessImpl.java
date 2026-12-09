@@ -8,9 +8,6 @@ import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
 
-/**
- * 活动部署实现
- */
 @Service
 public class ActivityDeployProcessImpl implements IActivityDeployProcess {
 
