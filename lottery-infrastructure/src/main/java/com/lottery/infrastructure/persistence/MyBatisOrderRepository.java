@@ -84,7 +84,7 @@ public class MyBatisOrderRepository implements OrderRepository {
             if (order == null || !awardId.equals(order.awardId())) {
                 throw new IllegalStateException("No order " + orderId + " with award " + awardId + " for this user");
             }
-            AwardType type = AwardType.fromCode(order.awardType());
+            AwardType type = order.type();
             if (order.delivered()) {
                 return new DeliveryResult(type, DeliveryResult.Status.ALREADY_DELIVERED);
             }

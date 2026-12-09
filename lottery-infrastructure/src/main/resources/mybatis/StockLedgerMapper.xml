@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lottery.infrastructure.persistence.mapper.StockLedgerMapper">
+
+    <!-- 0 when the take has its claim already. -->
+    <insert id="insertClaim">
+        INSERT IGNORE INTO activity_stock_claim (activity_id, user_id, take_id)
+        VALUES (#{activityId}, #{userId}, #{takeId})
+    </insert>
+
+    <!-- The row lock serializes claims of the activity; 0 when every unit is claimed. -->
+    <update id="countUnit">
+        UPDATE activity SET stock_claimed = stock_claimed + 1
+        WHERE activity_id = #{activityId} AND stock_claimed &lt; stock_count
+    </update>
+
+    <delete id="deleteClaim">
+        DELETE FROM activity_stock_claim
+        WHERE activity_id = #{activityId} AND user_id = #{userId} AND take_id = #{takeId}
+    </delete>
+
+    <update id="uncountUnit">
+        UPDATE activity SET stock_claimed = stock_claimed - 1
+        WHERE activity_id = #{activityId} AND stock_claimed &gt; 0
+    </update>
+
+    <update id="confirmClaim">
+        UPDATE activity_stock_claim SET confirmed = TRUE
+        WHERE activity_id = #{activityId} AND user_id = #{userId} AND take_id = #{takeId} AND confirmed = FALSE
+    </update>
+
+    <!-- Ages are measured with the database clock, which wrote create_time. -->
+    <select id="unconfirmedClaims" resultType="com.lottery.infrastructure.persistence.row.StockHoldRow"
+            useCache="false">
+        SELECT user_id, take_id FROM activity_stock_claim
+        WHERE activity_id = #{activityId} AND confirmed = FALSE
+          AND create_time &lt; TIMESTAMPADD(SECOND, -#{olderThanSeconds}, CURRENT_TIMESTAMP(3))
+        LIMIT 1000
+    </select>
+</mapper>

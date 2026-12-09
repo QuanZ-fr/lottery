@@ -61,6 +61,12 @@ public class ActivityStockJob {
                         activity.activityId(),
                         result.holdsReleased());
             }
+            if (result.claimsReleased() > 0) {
+                log.warn(
+                        "Activity {}: {} stock claims of takes never recorded were released",
+                        activity.activityId(),
+                        result.claimsReleased());
+            }
             if (result.counterDiscarded()) {
                 metrics.stockCounterDiscarded();
                 log.error(

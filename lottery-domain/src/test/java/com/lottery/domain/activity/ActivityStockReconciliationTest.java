@@ -24,9 +24,10 @@ class ActivityStockReconciliationTest {
     private final ActivityRepository activities = mock(ActivityRepository.class);
     private final ParticipationRepository participations = mock(ParticipationRepository.class);
     private final ActivityStock stock = mock(ActivityStock.class);
+    private final StockLedger ledger = mock(StockLedger.class);
     private final Activity activity = Activities.running();
     private final ActivityStockReconciliation reconciliation = new ActivityStockReconciliation(
-            activities, participations, stock, Clock.fixed(NOW, ZoneOffset.UTC), STALE_AFTER);
+            activities, participations, stock, ledger, Clock.fixed(NOW, ZoneOffset.UTC), STALE_AFTER);
 
     @Test
     void confirmsRecordedTakesReleasesMissingOnesAndRefreshesTheDisplay() {
@@ -39,9 +40,11 @@ class ActivityStockReconciliationTest {
 
         int remaining = activity.stockCount() - 12;
         assertThat(reconciliation.reconcile(activity))
-                .isEqualTo(new ActivityStockReconciliation.Result(1, 1, 0, false, remaining));
+                .isEqualTo(new ActivityStockReconciliation.Result(1, 1, 0, 0, false, remaining));
         verify(stock).confirm(activity.activityId(), recorded);
+        verify(ledger).confirm(activity.activityId(), recorded);
         verify(stock).giveBack(activity.activityId(), missing);
+        verify(ledger).release(activity.activityId(), missing);
         verify(activities).storeStockSurplus(activity.activityId(), remaining);
         verify(stock, never()).discardCounter(anyLong());
     }
@@ -55,6 +58,20 @@ class ActivityStockReconciliationTest {
         assertThat(reconciliation.reconcile(activity).holdsReleased()).isEqualTo(1);
         verify(participations).settleExpiredStock("carol", 9);
         verify(stock).giveBack(activity.activityId(), orphan);
+    }
+
+    @Test
+    void releasesClaimsOfTakesThatWereNeverRecordedAndConfirmsTheOthers() {
+        TakeRef recorded = new TakeRef("dave", 10);
+        TakeRef abandoned = new TakeRef("erin", 11);
+        when(ledger.unconfirmed(activity.activityId(), STALE_AFTER)).thenReturn(List.of(recorded, abandoned));
+        when(participations.settleExpiredStock("dave", 10)).thenReturn(true);
+        when(stock.counted(activity.activityId())).thenReturn(OptionalLong.empty());
+
+        assertThat(reconciliation.reconcile(activity).claimsReleased()).isEqualTo(1);
+        verify(ledger).confirm(activity.activityId(), recorded);
+        verify(ledger).release(activity.activityId(), abandoned);
+        verify(ledger, never()).release(activity.activityId(), recorded);
     }
 
     @Test

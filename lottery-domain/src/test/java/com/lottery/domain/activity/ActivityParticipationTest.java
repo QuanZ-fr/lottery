@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -43,12 +44,16 @@ class ActivityParticipationTest {
     @Mock
     ActivityStock stock;
 
+    @Mock
+    StockLedger ledger;
+
     private ActivityParticipation participation;
 
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
-        participation = new ActivityParticipation(activities, participations, stock, () -> 42L, clock);
+        participation = new ActivityParticipation(activities, participations, stock, ledger, () -> 42L, clock);
+        lenient().when(ledger.claim(anyLong(), any())).thenReturn(true);
     }
 
     @Test
@@ -68,10 +73,14 @@ class ActivityParticipationTest {
         assertThat(take.getValue().first()).isTrue();
         assertThat(take.getValue().takenAt()).isEqualTo(NOW);
         verify(stock).confirm(1L, TAKE);
-        // The hold is written before Redis counts the unit, so a rebuilt counter includes this take.
-        InOrder order = inOrder(participations, stock);
+        // The hold is written before Redis counts the unit, so a rebuilt counter includes this take; the unit is
+        // claimed in the database before the participation is recorded.
+        InOrder order = inOrder(participations, stock, ledger);
         order.verify(participations).holdStock(USER, 1L, 42L);
         order.verify(stock).take(activity, TAKE);
+        order.verify(ledger).claim(1L, TAKE);
+        order.verify(participations).record(any());
+        order.verify(ledger).confirm(1L, TAKE);
         verify(participations, never()).dropStockHold(any(), anyLong());
     }
 
@@ -142,7 +151,54 @@ class ActivityParticipationTest {
 
         assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(concurrent);
         verify(stock).giveBack(1L, TAKE);
+        verify(ledger).release(1L, TAKE);
         verify(participations).dropStockHold(USER, 42L);
+    }
+
+    /** Redis restored an old counter and grants a unit again: the database has no unit left to claim. */
+    @Test
+    void aUnitTheLedgerRefusesIsSoldOutWhateverRedisSays() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
+        when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(1));
+        when(ledger.claim(1L, TAKE)).thenReturn(false);
+
+        assertThatThrownBy(() -> participation.join(USER, 1L, null))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.SOLD_OUT));
+        verify(stock).giveBack(1L, TAKE);
+        verify(participations).dropStockHold(USER, 42L);
+        verify(participations, never()).record(any());
+    }
+
+    @Test
+    void aFailedClaimGivesTheUnitBackAndLeavesTheClaimToRecovery() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
+        when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(1));
+        IllegalStateException failure = new IllegalStateException("Main database down");
+        when(ledger.claim(1L, TAKE)).thenThrow(failure);
+
+        assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(failure);
+        verify(stock).giveBack(1L, TAKE);
+        verify(participations).dropStockHold(USER, 42L);
+        verify(ledger, never()).release(anyLong(), any());
+    }
+
+    @Test
+    void aRecordedParticipationStandsEvenIfItsClaimCannotBeConfirmed() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
+        when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(1));
+        doThrow(new IllegalStateException("Main database down")).when(ledger).confirm(1L, TAKE);
+
+        assertThat(participation.join(USER, 1L, null)).isEqualTo(new Participation.Started(42L, 10L, 1));
     }
 
     @Test

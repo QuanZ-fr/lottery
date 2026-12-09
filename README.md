@@ -34,8 +34,9 @@ Docker
 - **Activity stock.** Each request records a hold in its user shard, then Redis atomically reserves a unit.
   A scheduled job settles stale units under the same shard lock used by the participation writer and
   refreshes the database display. If the Redis counter is lost, it is rebuilt from recorded participations
-  plus open holds, so requests in progress still count. Takes can wait for Redis replicas, and the job drops a
-  counter that counts fewer units than the records (an old replica after a failover).
+  plus open holds, so requests in progress still count. Each unit Redis grants is also claimed in the main
+  database, which never has more claims than units, so a counter Redis restores from an old state cannot
+  oversell.
 - **Idempotent draws.** Send a unique `Idempotency-Key` for each intended draw. A retry of a recorded draw
   resumes it or returns its existing result.
 - **Sharding.** Participations and orders are split over 2 user databases × 4 tables, routed by a hash of the

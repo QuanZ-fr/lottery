@@ -1,6 +1,7 @@
 package com.lottery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -34,6 +35,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -41,6 +44,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -60,6 +64,7 @@ class LotteryApplicationIT {
     private static final long LEGACY_ORDER = 987654321;
     private static final long LEGACY_MANUAL_ORDER = 987654322;
     private static final long RELEASED_MANUAL_ORDER = 987654323;
+    private static final long UNAPPROVED_MANUAL_ORDER = 987654324;
 
     @Container
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
@@ -105,6 +110,9 @@ class LotteryApplicationIT {
 
     @Autowired
     private IdGenerator ids;
+
+    @Autowired
+    private StringRedisTemplate redis;
 
     @MockitoSpyBean
     private HttpPrizeFulfillment fulfillment;
@@ -196,7 +204,8 @@ class LotteryApplicationIT {
                 VALUES (?, ?, 3, 0, 'legacy-coupon', 3, 'legacy-manual', 0, TIMESTAMPADD(DAY, -1, NOW(3)))
                 """.formatted(location.tableSuffix()), LEGACY_USER, LEGACY_MANUAL_ORDER);
 
-        // Version 7 created manual grants held; this one was released by an operator before version 8.
+        // From version 7 on, manual grants are created held: one is still waiting for approval, the other was
+        // released by an operator. No later migration may change either.
         Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration/shard")
@@ -208,6 +217,12 @@ class LotteryApplicationIT {
                     (user_id, order_id, grant_type, grant_state, award_id, award_type, uuid, mq_state)
                 VALUES (?, ?, 3, 0, 'legacy-coupon', 3, 'released-manual', 0)
                 """.formatted(location.tableSuffix()), LEGACY_USER, RELEASED_MANUAL_ORDER);
+        new JdbcTemplate(dataSource)
+                .update("""
+                INSERT INTO user_strategy_export_%s
+                    (user_id, order_id, grant_type, grant_state, award_id, award_type, uuid, mq_state)
+                VALUES (?, ?, 3, 2, 'legacy-coupon', 3, 'unapproved-manual', 0)
+                """.formatted(location.tableSuffix()), LEGACY_USER, UNAPPROVED_MANUAL_ORDER);
     }
 
     @Test
@@ -219,6 +234,8 @@ class LotteryApplicationIT {
                 "SELECT grant_state FROM user_strategy_export_%s WHERE order_id = ?".formatted(location.tableSuffix());
 
         assertThat(shard.queryForObject(grantState, Integer.class, LEGACY_MANUAL_ORDER))
+                .isEqualTo(2);
+        assertThat(shard.queryForObject(grantState, Integer.class, UNAPPROVED_MANUAL_ORDER))
                 .isEqualTo(2);
         // Waiting or, if the retry job got to it already, delivered: anything but held.
         assertThat(shard.queryForObject(grantState, Integer.class, RELEASED_MANUAL_ORDER))
@@ -323,6 +340,50 @@ class LotteryApplicationIT {
                 .uri("/actuator/prometheus")
                 .exchange((request, reply) -> reply.getStatusCode().value());
         assertThat(applicationStatus).isNotEqualTo(200);
+    }
+
+    /** Redis can come back with an old counter (failover to a lagging replica, backup): the database still caps. */
+    @Test
+    void aRedisCounterRestoredFromAnOldStateCannotSellMoreThanTheStock() {
+        String admin = TestTokens.withRoles("nora", "lottery-admin");
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        RestClient client = client();
+        client.post()
+                .uri("/api/v1/admin/activities")
+                .header("Authorization", admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("""
+                {
+                  "activityId": 300002, "name": "Small draw",
+                  "beginTime": "%s", "endTime": "%s",
+                  "stock": 2, "participationsPerUser": 1,
+                  "awards": [{"awardId": "S-1", "type": "COUPON", "name": "Voucher", "content": "5 EUR"}],
+                  "strategy": {"strategyId": 30002, "mode": "SINGLE",
+                               "awards": [{"awardId": "S-1", "count": 10, "rate": 1}]}
+                }
+                """.formatted(now.minusHours(1), now.plusDays(1)))
+                .retrieve()
+                .toBodilessEntity();
+        for (String action : new String[] {"submit", "approve", "start"}) {
+            client.post()
+                    .uri("/api/v1/admin/activities/300002/actions/{action}", action)
+                    .header("Authorization", admin)
+                    .retrieve()
+                    .toBodilessEntity();
+        }
+        String prefix = "it-small-" + System.nanoTime() + "-";
+        draw(prefix + 1, 300002L, "small-1");
+        draw(prefix + 2, 300002L, "small-2");
+
+        // The counter now says one unit is used, as before the second draw.
+        redis.opsForValue().set("lottery:activity:300002:stock-used", "1");
+
+        assertThatThrownBy(() -> draw(prefix + 3, 300002L, "small-3"))
+                .isInstanceOfSatisfying(HttpClientErrorException.class, e -> assertThat(e.getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
+        JdbcTemplate main = new JdbcTemplate(new DriverManagerDataSource(jdbcUrl("lottery"), "lottery", "lottery"));
+        assertThat(main.queryForObject("SELECT stock_claimed FROM activity WHERE activity_id = 300002", Integer.class))
+                .isEqualTo(2);
     }
 
     private Map<?, ?> draw(String user, long activityId, String requestKey) {
