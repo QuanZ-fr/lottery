@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lottery.infrastructure.persistence.mapper.DrawReservationMapper">
+
+    <resultMap id="reservation" type="com.lottery.domain.strategy.DrawReservation">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="take_id" javaType="_long"/>
+            <arg column="user_id" javaType="string"/>
+            <arg column="strategy_id" javaType="_long"/>
+            <arg column="award_id" javaType="string"/>
+            <arg column="reservation_state" javaType="com.lottery.domain.strategy.DrawReservation$State"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">id, take_id, user_id, strategy_id, award_id, reservation_state</sql>
+    <sql id="expired">reservation_state = 'PENDING' AND created_at &lt; TIMESTAMPADD(MINUTE, -5, CURRENT_TIMESTAMP)</sql>
+
+    <insert id="create">
+        INSERT INTO draw_reservation (take_id, user_id, strategy_id, reservation_state)
+        VALUES (#{takeId}, #{userId}, #{strategyId}, 'PREPARING')
+        ON DUPLICATE KEY UPDATE take_id = take_id
+    </insert>
+
+    <select id="lockByTakeId" resultMap="reservation" useCache="false">
+        SELECT <include refid="columns"/> FROM draw_reservation WHERE take_id = #{takeId} FOR UPDATE
+    </select>
+
+    <select id="lockById" resultMap="reservation" useCache="false">
+        SELECT <include refid="columns"/> FROM draw_reservation WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="lockExpiredById" resultMap="reservation" useCache="false">
+        SELECT <include refid="columns"/> FROM draw_reservation
+        WHERE id = #{id} AND <include refid="expired"/> FOR UPDATE
+    </select>
+
+    <update id="saveDecision">
+        UPDATE draw_reservation SET reservation_state = 'PENDING', award_id = #{awardId,jdbcType=VARCHAR}
+        WHERE id = #{id}
+    </update>
+
+    <update id="confirm">
+        UPDATE draw_reservation SET reservation_state = 'CONFIRMED' WHERE id = #{id}
+    </update>
+
+    <delete id="delete">DELETE FROM draw_reservation WHERE id = #{id}</delete>
+
+    <select id="expiredIds" resultType="long">
+        SELECT id FROM draw_reservation WHERE <include refid="expired"/> ORDER BY created_at, id LIMIT 100
+    </select>
+</mapper>

@@ -1,62 +1,55 @@
 package com.lottery.test;
 
-import com.lottery.domain.support.sharding.ShardRouter;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.lottery.application.draw.DrawService;
+import com.lottery.application.jobs.DrawReservationRecoveryJob;
+import com.lottery.application.messaging.EventSerializer;
+import com.lottery.application.messaging.InvoiceListener;
+import com.lottery.application.messaging.LotteryEventPublisher;
+import com.lottery.application.metrics.LotteryMetrics;
+import com.lottery.domain.activity.ActivityParticipation;
+import com.lottery.domain.activity.NewTake;
+import com.lottery.domain.activity.Participation;
+import com.lottery.domain.award.Award;
+import com.lottery.domain.award.AwardDelivery;
+import com.lottery.domain.award.AwardType;
+import com.lottery.domain.award.InvoiceState;
+import com.lottery.domain.award.PrizeFulfillment;
+import com.lottery.domain.award.WinningOrder;
+import com.lottery.domain.rule.RuleEngine;
+import com.lottery.domain.shared.ErrorCode;
+import com.lottery.domain.shared.LotteryException;
+import com.lottery.domain.strategy.DrawReservation;
+import com.lottery.domain.strategy.DrawReservationRepository.Outcome;
+import com.lottery.domain.strategy.PrizeDraw;
+import com.lottery.domain.strategy.Strategy;
+import com.lottery.domain.strategy.StrategyMode;
+import com.lottery.domain.strategy.StrategyRepository;
+import com.lottery.infrastructure.persistence.MyBatisDrawReservationRepository;
+import com.lottery.infrastructure.persistence.MyBatisOrderRepository;
+import com.lottery.infrastructure.persistence.MyBatisParticipationRepository;
+import com.lottery.infrastructure.persistence.mapper.DrawReservationMapper;
+import com.lottery.infrastructure.persistence.mapper.OrderMapper;
+import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
+import com.lottery.infrastructure.persistence.mapper.StrategyMapper;
 import com.lottery.infrastructure.sharding.HashShardRouter;
 import com.lottery.infrastructure.sharding.ShardRoutingDataSource;
 import com.lottery.infrastructure.sharding.ShardTableInterceptor;
-import com.lottery.application.mq.consumer.LotteryInvoiceListener;
-import com.lottery.application.mq.producer.InvoicePublisher;
-import com.lottery.application.process.draw.impl.ActivityDrawProcessImpl;
-import com.lottery.application.process.draw.req.DrawProcessReq;
-import com.lottery.application.process.draw.res.DrawProcessResult;
-import com.lottery.application.worker.DrawReservationRecovery;
-import com.lottery.common.Constants;
-import com.lottery.domain.activity.model.res.PartakeResult;
-import com.lottery.domain.activity.model.vo.DrawOrderVO;
-import com.lottery.domain.activity.service.partake.IActivityPartake;
-import com.lottery.domain.activity.service.partake.impl.ActivityPartakeImpl;
-import com.lottery.domain.award.model.res.DistributionRes;
-import com.lottery.domain.award.repository.IOrderRepository;
-import com.lottery.domain.award.service.factory.DistributionGoodsFactory;
-import com.lottery.domain.award.service.goods.IDistributionGoods;
-import com.lottery.domain.strategy.model.res.DrawResult;
-import com.lottery.domain.strategy.model.vo.DrawAwardVO;
-import com.lottery.domain.strategy.model.vo.DrawReservation;
-import com.lottery.domain.strategy.repository.IDrawReservationRepository;
-import com.lottery.domain.strategy.repository.IDrawReservationRepository.Outcome;
-import com.lottery.domain.strategy.service.draw.IDrawExec;
-import com.lottery.domain.support.ids.IIdGenerator;
-import com.lottery.infrastructure.dao.IDrawReservationDao;
-import com.lottery.infrastructure.dao.IStrategyDetailDao;
-import com.lottery.infrastructure.dao.IUserStrategyExportDao;
-import com.lottery.infrastructure.dao.IUserTakeActivityDao;
-import com.lottery.infrastructure.po.UserStrategyExport;
-import com.lottery.infrastructure.repository.DrawReservationRepository;
-import com.lottery.infrastructure.repository.OrderRepository;
-import com.lottery.infrastructure.repository.StrategyRepository;
-import com.lottery.infrastructure.repository.UserTakeActivityRepository;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.mybatis.spring.SqlSessionFactoryBean;
-import org.mybatis.spring.SqlSessionTemplate;
-import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
-import org.springframework.kafka.support.Acknowledgment;
-import com.lottery.application.mq.EventSerializer;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import javax.sql.DataSource;
-import java.util.Collections;
+import com.lottery.infrastructure.sharding.ShardTransactions;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -65,102 +58,111 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.session.Configuration;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.kafka.support.Acknowledgment;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
-
+/**
+ * Failure cases of the draw across the main database and a user shard, with the real MyBatis mappers, shard
+ * routing and transactions on two in-memory databases.
+ */
 class DrawReliabilityTest {
 
     private static final String USER = "member-7";
     private static final long STRATEGY = 10L;
     private static final long ACTIVITY = 20L;
     private static final String AWARD = "coupon";
+    private static final Strategy STRATEGY_CONFIG = new Strategy(STRATEGY, "", StrategyMode.SINGLE, 1, null, List.of());
+    private static final Award COUPON = new Award(AWARD, AwardType.COUPON, "Coupon", "5 EUR");
 
-    private EmbeddedDatabase defaultDatabase;
+    private EmbeddedDatabase mainDatabase;
     private EmbeddedDatabase userDatabase;
-    private JdbcTemplate stockDb;
+    private JdbcTemplate mainDb;
     private JdbcTemplate userDb;
-    private ShardRouter router;
-    private IUserStrategyExportDao orderMapper;
-    private IDrawReservationRepository reservations;
-    private ActivityPartakeImpl activityPartake;
-    private IOrderRepository orders;
+    private MyBatisDrawReservationRepository reservations;
+    private MyBatisOrderRepository orders;
+    private MyBatisParticipationRepository participations;
 
     @BeforeEach
-    void configureTwoDatabasesAndRealMappers() throws Exception {
-        defaultDatabase = database();
+    void twoDatabasesWithTheRealMappers() throws Exception {
+        mainDatabase = database();
         userDatabase = database();
-        stockDb = new JdbcTemplate(defaultDatabase);
+        mainDb = new JdbcTemplate(mainDatabase);
         userDb = new JdbcTemplate(userDatabase);
 
-        new ResourceDatabasePopulator(new FileSystemResource("src/main/resources/db/migration/main/V2__draw_reservation.sql"))
-                .execute(defaultDatabase);
-        stockDb.execute("CREATE TABLE strategy_detail (strategy_id BIGINT, award_id VARCHAR(64), "
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/main/V2__draw_reservation.sql"))
+                .execute(mainDatabase);
+        mainDb.execute("CREATE TABLE strategy_detail (strategy_id BIGINT, award_id VARCHAR(64), "
                 + "award_surplus_count INT, PRIMARY KEY (strategy_id, award_id))");
-        stockDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, AWARD, 2);
+        mainDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, AWARD, 2);
 
-        userDb.execute("CREATE TABLE user_take_activity (take_id BIGINT PRIMARY KEY, u_id VARCHAR(64), "
-                + "activity_id BIGINT, state INT)");
+        userDb.execute("CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
+                + "take_id BIGINT, activity_id BIGINT, activity_name VARCHAR(64), take_date TIMESTAMP, take_count INT, "
+                + "strategy_id BIGINT, state INT, uuid VARCHAR(128) UNIQUE, update_time TIMESTAMP)");
+        userDb.execute(
+                "CREATE TABLE user_take_activity_count (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
+                        + "activity_id BIGINT, total_count INT, left_count INT, update_time TIMESTAMP, UNIQUE (user_id, activity_id))");
         userDb.execute("CREATE TABLE user_strategy_export_000 (id BIGINT AUTO_INCREMENT PRIMARY KEY, "
-                + "u_id VARCHAR(64), activity_id BIGINT, order_id BIGINT, strategy_id BIGINT, "
+                + "user_id VARCHAR(64), activity_id BIGINT, order_id BIGINT, strategy_id BIGINT, "
                 + "strategy_mode INT, grant_type INT, grant_date TIMESTAMP, grant_state INT, "
                 + "award_id VARCHAR(64), award_type INT, award_name VARCHAR(64), award_content VARCHAR(64), "
-                + "uuid VARCHAR(64) UNIQUE, mq_state INT, create_time TIMESTAMP, update_time TIMESTAMP, "
-                + "UNIQUE (u_id, order_id))");
+                + "uuid VARCHAR(64) UNIQUE, mq_state INT, create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                + "update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE (user_id, order_id))");
 
-        router = new HashShardRouter(1, 1);
-        ShardRoutingDataSource routingDataSource = new ShardRoutingDataSource(defaultDatabase, List.of(userDatabase));
+        ShardRoutingDataSource routing = new ShardRoutingDataSource(mainDatabase, List.of(userDatabase));
+        DataSourceTransactionManager transactions = new DataSourceTransactionManager(routing);
+        SqlSessionTemplate mybatis = mybatis(routing);
+        ShardTransactions shards = new ShardTransactions(new HashShardRouter(1, 1), transactions);
 
-        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
-        factory.setDataSource(routingDataSource);
-        factory.setPlugins(new ShardTableInterceptor());
-        factory.setMapperLocations(new PathMatchingResourcePatternResolver()
-                .getResources("classpath*:mybatis/mapper/*_Mapper.xml"));
-        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
-        TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(routingDataSource));
-
-        orderMapper = session.getMapper(IUserStrategyExportDao.class);
-        IStrategyDetailDao stockMapper = session.getMapper(IStrategyDetailDao.class);
-        StrategyRepository strategyRepository = new StrategyRepository();
-        ReflectionTestUtils.setField(strategyRepository, "strategyDetailDao", stockMapper);
-        reservations = new DrawReservationRepository(session.getMapper(IDrawReservationDao.class),
-                strategyRepository, stockMapper, transaction);
-
-        UserTakeActivityRepository participation = new UserTakeActivityRepository();
-        ReflectionTestUtils.setField(participation, "userStrategyExportDao", orderMapper);
-        ReflectionTestUtils.setField(participation, "userTakeActivityDao", session.getMapper(IUserTakeActivityDao.class));
-        activityPartake = new ActivityPartakeImpl();
-        ReflectionTestUtils.setField(activityPartake, "userTakeActivityRepository", participation);
-        ReflectionTestUtils.setField(activityPartake, "dbRouter", router);
-        ReflectionTestUtils.setField(activityPartake, "transactionTemplate", transaction);
-        ReflectionTestUtils.invokeMethod(activityPartake, "configureDrawOrderTransaction");
-        orders = new OrderRepository(orderMapper, router, transaction);
+        reservations = new MyBatisDrawReservationRepository(
+                mybatis.getMapper(DrawReservationMapper.class),
+                mybatis.getMapper(StrategyMapper.class),
+                new TransactionTemplate(transactions));
+        orders = new MyBatisOrderRepository(
+                mybatis.getMapper(OrderMapper.class), mybatis.getMapper(ParticipationMapper.class), shards);
+        participations = new MyBatisParticipationRepository(mybatis.getMapper(ParticipationMapper.class), shards);
     }
 
     @AfterEach
     void closeDatabases() {
-        defaultDatabase.shutdown();
+        mainDatabase.shutdown();
         userDatabase.shutdown();
     }
 
     @Test
     void sameTakeReservesStockOnlyOnceEvenWhenRequestedConcurrently() throws Exception {
         AtomicInteger selections = new AtomicInteger();
-        Callable<Long> request = () -> reservations.reserve(7, USER, STRATEGY, () -> {
-            selections.incrementAndGet();
-            return AWARD;
-        }).getId();
+        Callable<Long> request = () -> reservations
+                .reserve(7, USER, STRATEGY, () -> {
+                    selections.incrementAndGet();
+                    return Optional.of(AWARD);
+                })
+                .id();
 
         Long first = concurrently(request, request);
-        assertEquals(first.longValue(), reservationFor(7).getId());
-        assertEquals(1, selections.get());
-        assertEquals(1, stock());
+        assertThat(reservationFor(7).id()).isEqualTo(first);
+        assertThat(selections).hasValue(1);
+        assertThat(stock()).isEqualTo(1);
     }
 
     @Test
     void twoDifferentTakesCompeteForTheLastPrize() throws Exception {
-        stockDb.update("UPDATE strategy_detail SET award_surplus_count = 1");
+        mainDb.update("UPDATE strategy_detail SET award_surplus_count = 1");
         ExecutorService workers = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         try {
@@ -173,189 +175,213 @@ class DrawReliabilityTest {
                 return reservationFor(8);
             });
             start.countDown();
-            boolean leftWon = left.get(10, TimeUnit.SECONDS).getAwardId() != null;
-            boolean rightWon = right.get(10, TimeUnit.SECONDS).getAwardId() != null;
-            assertNotEquals(leftWon, rightWon);
-            assertEquals(0, stock());
+            assertThat(left.get(10, TimeUnit.SECONDS).won())
+                    .isNotEqualTo(right.get(10, TimeUnit.SECONDS).won());
+            assertThat(stock()).isZero();
         } finally {
             workers.shutdownNow();
         }
     }
 
     @Test
-    void drawEntryPointRestoresStockAndDoesNotPublishWhenTheShardRejectsTheOrder() {
-        PartakeResult existingTake = new PartakeResult(Constants.ResponseCode.NOT_CONSUMED_TAKE.getCode(), "resuming");
-        existingTake.setTakeId(7L);
-        existingTake.setStrategyId(STRATEGY);
+    void drawRestoresStockAndPublishesNothingWhenTheShardRejectsTheOrder() {
+        ActivityParticipation participation = mock(ActivityParticipation.class);
+        when(participation.join(USER, ACTIVITY)).thenReturn(new Participation.Resumed(7L, STRATEGY));
+        PrizeDraw prizeDraw = mock(PrizeDraw.class);
+        when(prizeDraw.selectAward(STRATEGY)).thenReturn(Optional.of(AWARD));
+        when(prizeDraw.strategy(STRATEGY)).thenReturn(STRATEGY_CONFIG);
+        StrategyRepository strategies = mock(StrategyRepository.class);
+        when(strategies.findAward(AWARD)).thenReturn(Optional.of(COUPON));
+        LotteryEventPublisher events = mock(LotteryEventPublisher.class);
+        DrawService service = new DrawService(
+                participation,
+                participations,
+                prizeDraw,
+                strategies,
+                reservations,
+                orders,
+                mock(RuleEngine.class),
+                () -> 100L,
+                events,
+                new LotteryMetrics(new SimpleMeterRegistry()));
 
-        IActivityPartake partake = mock(IActivityPartake.class);
-        when(partake.doPartake(any())).thenReturn(existingTake);
-        when(partake.recordDrawOrder(any())).thenAnswer(call -> activityPartake.recordDrawOrder(call.getArgument(0)));
-        when(partake.hasRecordedDraw(USER, 7L)).thenAnswer(call -> activityPartake.hasRecordedDraw(USER, 7L));
-
-        IDrawExec draw = mock(IDrawExec.class);
-        when(draw.selectAward(any())).thenReturn(AWARD);
-        when(draw.resultForAward(any(), eq(AWARD))).thenReturn(new DrawResult(USER, STRATEGY,
-                Constants.DrawState.SUCCESS.getCode(), new DrawAwardVO(USER, AWARD, 3, "Coupon", "test")));
-
-        InvoicePublisher publisher = mock(InvoicePublisher.class);
-        IIdGenerator ids = () -> 100L;
-        ActivityDrawProcessImpl process = new ActivityDrawProcessImpl();
-        ReflectionTestUtils.setField(process, "activityPartake", partake);
-        ReflectionTestUtils.setField(process, "drawExec", draw);
-        ReflectionTestUtils.setField(process, "reservations", reservations);
-        ReflectionTestUtils.setField(process, "invoicePublisher", publisher);
-        ReflectionTestUtils.setField(process, "idGeneratorMap", Collections.singletonMap(Constants.Ids.SnowFlake, ids));
-
-        // The acquired take was removed before the write, exercising the real shard transaction's failure path.
-        DrawProcessResult response = process.doDrawProcess(new DrawProcessReq(USER, ACTIVITY));
-        assertEquals(Constants.ResponseCode.NO_UPDATE.getCode(), response.getCode());
-        assertEquals(2, stock());
-        verifyNoInteractions(publisher);
+        // No participation row in the shard, so recording the order fails in the real shard transaction.
+        assertThatThrownBy(() -> service.draw(USER, ACTIVITY))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.CONCURRENT_REQUEST));
+        assertThat(stock()).isEqualTo(2);
+        verifyNoInteractions(events);
     }
 
     @Test
     void knownOrderFailureRestoresStockAndASecondSettlementCannotRestoreItAgain() {
         DrawReservation reserved = reservationFor(7);
-        // No eligibility row exists on the user shard, so recording the order must fail.
-        assertEquals(Outcome.RELEASED, reservations.settle(reserved.getId(), ignored ->
-                recordOrder(7, 100) ? Outcome.RECORDED : Outcome.RELEASED));
-        assertEquals(2, stock());
-        assertEquals(Outcome.RELEASED, reservations.settle(reserved.getId(), ignored -> {
-            fail("A released reservation must not attempt to save an order");
-            return Outcome.RECORDED;
-        }));
-        assertEquals(2, stock());
+        assertThat(reservations.settle(
+                        reserved.id(), locked -> recordOrder(7, 100) ? Outcome.RECORDED : Outcome.RELEASED))
+                .isEqualTo(Outcome.RELEASED);
+        assertThat(stock()).isEqualTo(2);
+        assertThat(reservations.settle(reserved.id(), locked -> fail("A released reservation must not save an order")))
+                .isEqualTo(Outcome.RELEASED);
+        assertThat(stock()).isEqualTo(2);
     }
 
     @Test
-    void crashAfterShardCommitConfirmsTheReservationWithoutRestoringStock() {
-        userDb.update("INSERT INTO user_take_activity VALUES (?, ?, ?, 0)", 7, USER, ACTIVITY);
+    void crashAfterTheShardCommitConfirmsTheReservationWithoutRestoringStock() {
+        insertTake(7);
         DrawReservation reserved = reservationFor(7);
 
-        assertThrows(IllegalStateException.class, () -> reservations.settle(reserved.getId(), ignored -> {
-            assertTrue(recordOrder(7, 100));
-            throw new IllegalStateException("Simulated outage before reservation commit");
-        }));
-        assertTrue(activityPartake.hasRecordedDraw(USER, 7L));
+        assertThatThrownBy(() -> reservations.settle(reserved.id(), locked -> {
+                    assertThat(recordOrder(7, 100)).isTrue();
+                    throw new IllegalStateException("Simulated outage before the reservation commit");
+                }))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(orders.hasRecordedDraw(USER, 7L)).isTrue();
 
-        runRecovery(reserved.getId());
-        assertEquals(DrawReservation.State.CONFIRMED, reservationFor(7).getState());
-        assertEquals(1, stock());
+        runRecovery(reserved.id());
+        assertThat(reservationFor(7).state()).isEqualTo(DrawReservation.State.CONFIRMED);
+        assertThat(stock()).isEqualTo(1);
     }
 
     @Test
-    void expiredReservationWithoutOrderRestoresStock() {
+    void expiredReservationWithoutOrderRestoresStockOnce() {
         DrawReservation reserved = reservationFor(7);
-        runRecovery(reserved.getId());
-        runRecovery(reserved.getId());
-        assertEquals(2, stock());
+        runRecovery(reserved.id());
+        runRecovery(reserved.id());
+        assertThat(stock()).isEqualTo(2);
     }
 
     @Test
-    void exhaustedInventoryPersistsTheNonWinningDecision() {
-        stockDb.update("UPDATE strategy_detail SET award_surplus_count = 0");
+    void exhaustedInventoryKeepsTheNonWinningDecision() {
+        mainDb.update("UPDATE strategy_detail SET award_surplus_count = 0");
         DrawReservation reserved = reservationFor(7);
-        assertNull(reserved.getAwardId());
-        assertEquals(0, stock());
-        assertEquals(reserved.getId(), reservationFor(7).getId());
+        assertThat(reserved.won()).isFalse();
+        assertThat(stock()).isZero();
+        assertThat(reservationFor(7).id()).isEqualTo(reserved.id());
     }
 
     @Test
-    void duplicateKafkaDeliveryInvokesFulfillmentOnceAndAcknowledgesBoth() throws Exception {
-        userDb.update("INSERT INTO user_take_activity VALUES (?, ?, ?, 0)", 7, USER, ACTIVITY);
-        assertTrue(recordOrder(7, 100));
+    void sameParticipationNumberCannotBeRecordedTwice() {
+        NewTake take = new NewTake(7L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now());
+        participations.record(take);
 
-        DistributionGoodsFactory factory = mock(DistributionGoodsFactory.class);
-        IDistributionGoods provider = mock(IDistributionGoods.class);
-        when(factory.getDistributionGoodsService(3)).thenReturn(provider);
-        when(provider.doDistribution(any())).thenAnswer(call ->
-                new DistributionRes(USER, Constants.AwardState.SUCCESS.getCode(), "success"));
+        assertThatThrownBy(() -> participations.record(
+                        new NewTake(8L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now())))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.CONCURRENT_REQUEST));
+        assertThat(participations.participationsLeft(USER, ACTIVITY)).hasValue(2);
+        assertThat(participations.findUnfinished(USER, ACTIVITY)).contains(new Participation.Resumed(7L, STRATEGY));
+    }
 
-        LotteryInvoiceListener listener = new LotteryInvoiceListener(factory, orders, new EventSerializer());
+    @Test
+    void duplicateKafkaDeliveryDeliversOnceAndAcknowledgesBoth() throws Exception {
+        insertTake(7);
+        assertThat(recordOrder(7, 100)).isTrue();
+        PrizeFulfillment provider = mock(PrizeFulfillment.class);
+        InvoiceListener listener = new InvoiceListener(
+                orders,
+                new AwardDelivery(provider),
+                new EventSerializer(JsonMapper.builder().build()),
+                new LotteryMetrics(new SimpleMeterRegistry()));
         Acknowledgment firstAck = mock(Acknowledgment.class);
         Acknowledgment secondAck = mock(Acknowledgment.class);
-        ConsumerRecord<String, String> invoice = new ConsumerRecord<>("lottery_invoice", 0, 0,
-                "100", "{\"uId\":\"member-7\",\"orderId\":100,\"awardId\":\"coupon\",\"awardType\":999}");
-        concurrently(() -> {
-            listener.onMessage(invoice, firstAck, invoice.topic());
-            return true;
-        }, () -> {
-            listener.onMessage(invoice, secondAck, invoice.topic());
-            return true;
-        });
-        verify(provider, times(1)).doDistribution(argThat(goods -> goods.getOrderId() == 100L));
+        ConsumerRecord<String, String> invoice = new ConsumerRecord<>(
+                "lottery.invoices",
+                0,
+                0,
+                "100",
+                "{\"orderId\":100,\"userId\":\"member-7\",\"awardId\":\"coupon\",\"awardType\":\"COUPON\"}");
+
+        concurrently(
+                () -> {
+                    listener.onInvoice(invoice, firstAck);
+                    return true;
+                },
+                () -> {
+                    listener.onInvoice(invoice, secondAck);
+                    return true;
+                });
+        verify(provider, times(1)).deliver(any(), argThat(request -> request.orderId() == 100L));
         verify(firstAck).acknowledge();
         verify(secondAck).acknowledge();
-        assertEquals(1, grantState());
+        assertThat(grantState()).isEqualTo(1);
     }
 
     @Test
-    void failedFulfillmentRemainsRetryable() {
-        userDb.update("INSERT INTO user_take_activity VALUES (?, ?, ?, 0)", 7, USER, ACTIVITY);
-        assertTrue(recordOrder(7, 100));
+    void failedDeliveryStaysRetryable() {
+        insertTake(7);
+        assertThat(recordOrder(7, 100)).isTrue();
 
-        assertThrows(IllegalStateException.class, () -> orders.deliverOnce(USER, 100L, AWARD, (type, goods) -> {
-            throw new IllegalStateException("Provider unavailable");
-        }));
-        assertEquals(0, grantState());
-        orders.deliverOnce(USER, 100L, AWARD, (type, goods) -> assertEquals(100L, goods.getOrderId()));
-        assertEquals(1, grantState());
+        assertThatThrownBy(() -> orders.deliverOnce(USER, 100L, AWARD, (type, request) -> {
+                    throw new IllegalStateException("Provider unavailable");
+                }))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(grantState()).isZero();
+        orders.deliverOnce(
+                USER, 100L, AWARD, (type, request) -> assertThat(type).isEqualTo(AwardType.COUPON));
+        assertThat(grantState()).isEqualTo(1);
     }
 
     @Test
-    void pendingInvoiceIsRetriedAndLateFailureCannotUndoPublishedState() {
-        userDb.update("INSERT INTO user_take_activity VALUES (?, ?, ?, 0)", 7, USER, ACTIVITY);
-        assertTrue(recordOrder(7, 100));
+    void pendingInvoiceIsRetriedAndALateFailureCannotUndoThePublishedState() {
+        insertTake(7);
+        assertThat(recordOrder(7, 100)).isTrue();
         userDb.update("UPDATE user_strategy_export_000 SET create_time = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP)");
-        assertEquals(1, activityPartake.scanInvoiceMqState(1, 0).size());
+        assertThat(orders.pendingInvoices()).singleElement().satisfies(invoice -> {
+            assertThat(invoice.orderId()).isEqualTo(100L);
+            assertThat(invoice.awardType()).isEqualTo(AwardType.COUPON);
+        });
 
-        UserStrategyExport order = new UserStrategyExport();
-        order.setuId(USER);
-        order.setOrderId(100L);
-        router.route(USER);
-        try {
-            order.setMqState(Constants.MQState.COMPLETE.getCode());
-            orderMapper.updateInvoiceMqState(order);
-            order.setMqState(Constants.MQState.FAIL.getCode());
-            orderMapper.updateInvoiceMqState(order);
-        } finally {
-            router.clear();
-        }
-        assertEquals(1, userDb.queryForObject("SELECT mq_state FROM user_strategy_export_000", Integer.class));
-        assertTrue(activityPartake.scanInvoiceMqState(1, 0).isEmpty());
+        orders.markInvoice(USER, 100L, InvoiceState.PUBLISHED);
+        orders.markInvoice(USER, 100L, InvoiceState.FAILED);
+        assertThat(userDb.queryForObject("SELECT mq_state FROM user_strategy_export_000", Integer.class))
+                .isEqualTo(1);
+        assertThat(orders.pendingInvoices()).isEmpty();
     }
 
     private static EmbeddedDatabase database() {
-        return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
-                .setName("lottery-" + UUID.randomUUID() + ";MODE=MySQL").build();
+        return new EmbeddedDatabaseBuilder()
+                .setType(EmbeddedDatabaseType.H2)
+                .setName("lottery-" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE")
+                .build();
+    }
+
+    private static SqlSessionTemplate mybatis(ShardRoutingDataSource dataSource) throws Exception {
+        Configuration configuration = new Configuration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.setArgNameBasedConstructorAutoMapping(true);
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setConfiguration(configuration);
+        factory.setPlugins(new ShardTableInterceptor());
+        factory.setMapperLocations(new PathMatchingResourcePatternResolver().getResources("classpath*:mybatis/*.xml"));
+        return new SqlSessionTemplate(factory.getObject());
     }
 
     private DrawReservation reservationFor(long takeId) {
-        return reservations.reserve(takeId, USER, STRATEGY, () -> AWARD);
+        return reservations.reserve(takeId, USER, STRATEGY, () -> Optional.of(AWARD));
+    }
+
+    private void insertTake(long takeId) {
+        userDb.update(
+                "INSERT INTO user_take_activity (take_id, user_id, activity_id, state) VALUES (?, ?, ?, 0)",
+                takeId,
+                USER,
+                ACTIVITY);
     }
 
     private boolean recordOrder(long takeId, long orderId) {
-        DrawOrderVO order = new DrawOrderVO();
-        order.setuId(USER);
-        order.setActivityId(ACTIVITY);
-        order.setTakeId(takeId);
-        order.setOrderId(orderId);
-        order.setStrategyId(STRATEGY);
-        order.setAwardId(AWARD);
-        order.setAwardType(3);
-        order.setGrantState(Constants.GrantState.INIT.getCode());
-        return Constants.ResponseCode.SUCCESS.getCode().equals(activityPartake.recordDrawOrder(order).getCode());
+        return orders.recordWin(new WinningOrder(orderId, USER, ACTIVITY, takeId, STRATEGY_CONFIG, COUPON));
     }
 
     private void runRecovery(long reservationId) {
-        stockDb.update("UPDATE draw_reservation SET created_at = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP) WHERE id = ?",
+        mainDb.update(
+                "UPDATE draw_reservation SET created_at = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP) WHERE id = ?",
                 reservationId);
-        new DrawReservationRecovery(reservations, activityPartake).recoverExpiredReservations();
+        new DrawReservationRecoveryJob(reservations, orders).recoverExpiredReservations();
     }
 
     private int stock() {
-        return stockDb.queryForObject("SELECT award_surplus_count FROM strategy_detail", Integer.class);
+        return mainDb.queryForObject("SELECT award_surplus_count FROM strategy_detail", Integer.class);
     }
 
     private int grantState() {
@@ -376,7 +402,7 @@ class DrawReliabilityTest {
             });
             start.countDown();
             T result = left.get(10, TimeUnit.SECONDS);
-            assertEquals(result, right.get(10, TimeUnit.SECONDS));
+            assertThat(right.get(10, TimeUnit.SECONDS)).isEqualTo(result);
             return result;
         } finally {
             workers.shutdownNow();

@@ -1,13 +1,18 @@
 package com.lottery;
 
-import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.JWSHeader;
-import com.nimbusds.jose.crypto.MACSigner;
-import com.nimbusds.jwt.JWTClaimsSet;
-import com.nimbusds.jwt.SignedJWT;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
+
+import com.lottery.interfaces.web.TestTokens;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -20,31 +25,20 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.MountableFile;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Date;
-import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.fail;
-
 /**
- * End-to-end check against real MySQL, Redis and Kafka (run with {@code mvn verify -Pintegration}, needs Docker):
- * a draw over HTTP records the order in the user's shard, and the Kafka consumer then delivers the prize.
+ * End-to-end check against real MySQL, Redis and Kafka (run with {@code mvn verify -Pintegration}, needs Docker).
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class LotteryApplicationIT {
 
-    private static final String SECRET = "integration-test-secret-integration!";
-
     @Container
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
-            .withDatabaseName("lottery").withUsername("lottery").withPassword("lottery")
-            .withCopyFileToContainer(MountableFile.forHostPath("../docker/mysql-init.sql"),
-                    "/docker-entrypoint-initdb.d/init.sql");
+            .withDatabaseName("lottery")
+            .withUsername("lottery")
+            .withPassword("lottery")
+            .withCopyFileToContainer(
+                    MountableFile.forHostPath("../docker/mysql-init.sql"), "/docker-entrypoint-initdb.d/init.sql");
 
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4").withExposedPorts(6379);
@@ -54,15 +48,14 @@ class LotteryApplicationIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        String host = "jdbc:mysql://" + MYSQL.getHost() + ":" + MYSQL.getMappedPort(3306) + "/";
-        registry.add("lottery.datasource.main.url", () -> host + "lottery");
-        registry.add("lottery.datasource.shards[0].url", () -> host + "lottery_01");
-        registry.add("lottery.datasource.shards[1].url", () -> host + "lottery_02");
+        registry.add("lottery.datasource.main.url", () -> jdbcUrl("lottery"));
+        registry.add("lottery.datasource.shards[0].url", () -> jdbcUrl("lottery_01"));
+        registry.add("lottery.datasource.shards[1].url", () -> jdbcUrl("lottery_02"));
         registry.add("lottery.datasource.demo-data", () -> "true");
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
-        registry.add("lottery.security.jwt-secret", () -> SECRET);
+        registry.add("lottery.security.jwt-secret", () -> TestTokens.SECRET);
         registry.add("lottery.award.simulation-enabled", () -> "true");
     }
 
@@ -70,45 +63,108 @@ class LotteryApplicationIT {
     int port;
 
     @Test
-    void drawIsRecordedAndThePrizeIsDelivered() throws Exception {
+    void demoDrawIsRecordedAndThePrizeIsDelivered() {
         String user = "it-user-" + System.nanoTime();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> response = RestClient.create("http://localhost:" + port)
-                .post().uri("/api/v1/activities/100001/draws")
-                .header("Authorization", "Bearer " + token(user))
-                .retrieve().body(Map.class);
-        assertNotNull(response);
-        // The demo strategy's award rates add up to 100%, so a draw with stock left always wins.
-        assertEquals(Boolean.TRUE, response.get("won"));
+
+        Map<?, ?> response = draw(user, 100001L);
+
+        // The demo strategy's rates add up to 100%, so a draw with stock left always wins.
+        assertThat(response.get("won")).isEqualTo(true);
         awaitDelivered(user);
     }
 
-    private void awaitDelivered(String user) throws InterruptedException {
+    @Test
+    void activityCreatedThroughTheAdminApiCanBeDrawnOnceStarted() {
+        String admin = TestTokens.withRoles("nora", "lottery-admin");
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        String activity = """
+                {
+                  "activityId": 300001, "name": "Launch draw",
+                  "beginTime": "%s", "endTime": "%s",
+                  "stock": 10, "participationsPerUser": 1,
+                  "awards": [{"awardId": "L-1", "type": "COUPON", "name": "Voucher", "content": "5 EUR"}],
+                  "strategy": {"strategyId": 30001, "mode": "SINGLE",
+                               "awards": [{"awardId": "L-1", "count": 10, "rate": 1}]}
+                }
+                """.formatted(now.minusHours(1), now.plusDays(1));
+
+        RestClient client = client();
+        client.post()
+                .uri("/api/v1/admin/activities")
+                .header("Authorization", admin)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(activity)
+                .retrieve()
+                .toBodilessEntity();
+        for (String action : new String[] {"submit", "approve", "start"}) {
+            client.post()
+                    .uri("/api/v1/admin/activities/300001/actions/{action}", action)
+                    .header("Authorization", admin)
+                    .retrieve()
+                    .toBodilessEntity();
+        }
+        assertThat(client.get()
+                        .uri("/api/v1/admin/activities/300001")
+                        .header("Authorization", admin)
+                        .retrieve()
+                        .body(Map.class)
+                        .get("state"))
+                .isEqualTo("RUNNING");
+
+        String user = "it-launch-" + System.nanoTime();
+        Map<?, ?> response = draw(user, 300001L);
+        assertThat(response.get("won")).isEqualTo(true);
+        assertThat(((Map<?, ?>) response.get("prize")).get("type")).isEqualTo("COUPON");
+        awaitDelivered(user);
+
+        // One participation per user.
+        int secondDraw = client.post()
+                .uri("/api/v1/activities/300001/draws")
+                .header("Authorization", TestTokens.user(user))
+                .exchange((request, reply) -> reply.getStatusCode().value());
+        assertThat(secondDraw).isEqualTo(422);
+    }
+
+    private Map<?, ?> draw(String user, long activityId) {
+        return client().post()
+                .uri("/api/v1/activities/{id}/draws", activityId)
+                .header("Authorization", TestTokens.user(user))
+                .retrieve()
+                .body(Map.class);
+    }
+
+    private RestClient client() {
+        return RestClient.create("http://localhost:" + port);
+    }
+
+    private static void awaitDelivered(String user) {
         Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
         while (Instant.now().isBefore(deadline)) {
-            for (String shard : new String[]{"lottery_01", "lottery_02"}) {
-                JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
-                        "jdbc:mysql://" + MYSQL.getHost() + ":" + MYSQL.getMappedPort(3306) + "/" + shard,
-                        "lottery", "lottery"));
+            for (String shard : new String[] {"lottery_01", "lottery_02"}) {
+                JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(jdbcUrl(shard), "lottery", "lottery"));
                 for (int table = 0; table < 4; table++) {
                     Integer delivered = db.queryForObject(
-                            "SELECT COUNT(*) FROM user_strategy_export_%03d WHERE u_id = ? AND grant_state = 1".formatted(table),
-                            Integer.class, user);
+                            "SELECT COUNT(*) FROM user_strategy_export_%03d WHERE user_id = ? AND grant_state = 1"
+                                    .formatted(table),
+                            Integer.class,
+                            user);
                     if (delivered != null && delivered > 0) {
-                        assertEquals(1, delivered);
+                        assertThat(delivered).isEqualTo(1);
                         return;
                     }
                 }
             }
-            Thread.sleep(500);
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                fail("Interrupted");
+            }
         }
         fail("Prize was not delivered within 30 seconds");
     }
 
-    private static String token(String user) throws Exception {
-        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), new JWTClaimsSet.Builder()
-                .subject(user).expirationTime(new Date(System.currentTimeMillis() + 60_000)).build());
-        jwt.sign(new MACSigner(SECRET.getBytes(StandardCharsets.UTF_8)));
-        return jwt.serialize();
+    private static String jdbcUrl(String database) {
+        return "jdbc:mysql://" + MYSQL.getHost() + ":" + MYSQL.getMappedPort(3306) + "/" + database;
     }
 }

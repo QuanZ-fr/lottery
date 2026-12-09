@@ -1,46 +1,57 @@
 package com.lottery.interfaces.security;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-
 /**
  * Three filter chains, checked in order:
+ *
  * <ol>
- *     <li>{@code /ops/**}: operations console, HTTP Basic with one configured operator</li>
- *     <li>{@code /api/**}: draw API, stateless bearer JWT (HS256) whose subject is the user id</li>
- *     <li>everything else: health check and API docs are public, the rest is denied</li>
+ *   <li>{@code /ops/**}: read-only operations page, HTTP Basic with one configured operator
+ *   <li>{@code /api/**}: stateless bearer JWT whose subject is the user id; {@code /api/v1/admin/**} also needs the
+ *       {@code lottery-admin} role
+ *   <li>everything else: health checks and API docs are public, the rest is denied
  * </ol>
  */
-@Configuration
+@Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
+@EnableConfigurationProperties(LotterySecurityProperties.class)
 public class SecurityConfiguration {
 
     @Bean
     @Order(1)
-    SecurityFilterChain opsChain(HttpSecurity http, @Value("${lottery.ops.enabled:false}") boolean enabled) throws Exception {
+    SecurityFilterChain opsChain(HttpSecurity http, @Value("${lottery.ops.enabled:false}") boolean enabled)
+            throws Exception {
         http.securityMatcher("/ops", "/ops/**");
         if (!enabled) {
-            return http.authorizeHttpRequests(auth -> auth.anyRequest().denyAll()).build();
+            return http.authorizeHttpRequests(auth -> auth.anyRequest().denyAll())
+                    .build();
         }
-        return http
-                .authorizeHttpRequests(auth -> auth.anyRequest().hasRole("LOTTERY_OPS"))
+        return http.authorizeHttpRequests(auth -> auth.anyRequest().hasRole("LOTTERY_OPS"))
                 .httpBasic(basic -> basic.realmName("Lottery Operations"))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
@@ -52,10 +63,14 @@ public class SecurityConfiguration {
     @Bean
     @Order(2)
     SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
-        return http
-                .securityMatcher("/api/**")
-                .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
-                .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
+        JwtAuthenticationConverter authentication = new JwtAuthenticationConverter();
+        authentication.setJwtGrantedAuthoritiesConverter(new RoleConverter());
+        return http.securityMatcher("/api/**")
+                .authorizeHttpRequests(auth -> auth.requestMatchers("/api/v1/admin/**")
+                        .hasRole("LOTTERY_ADMIN")
+                        .anyRequest()
+                        .authenticated())
+                .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(authentication)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // Bearer tokens are not sent automatically by browsers, so CSRF protection is not needed here.
                 .csrf(csrf -> csrf.disable())
@@ -65,36 +80,66 @@ public class SecurityConfiguration {
     @Bean
     @Order(3)
     SecurityFilterChain defaultChain(HttpSecurity http) throws Exception {
-        return http
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        .anyRequest().denyAll())
+        return http.authorizeHttpRequests(auth -> auth.requestMatchers(
+                                "/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                        .permitAll()
+                        .anyRequest()
+                        .denyAll())
                 .build();
     }
 
     @Bean
-    JwtDecoder jwtDecoder(@Value("${lottery.security.jwt-secret}") String secret) {
-        byte[] key = secret.getBytes(StandardCharsets.UTF_8);
-        if (key.length < 32) {
-            throw new IllegalStateException("lottery.security.jwt-secret must be at least 32 bytes for HS256");
+    JwtDecoder jwtDecoder(LotterySecurityProperties properties) {
+        NimbusJwtDecoder decoder;
+        OAuth2TokenValidator<Jwt> validator;
+        if (properties.issuerUri() != null) {
+            // Keycloak or any OpenID Connect provider: keys come from its JWKS endpoint and rotate without restart.
+            String issuer = properties.issuerUri().toString();
+            decoder = (NimbusJwtDecoder) JwtDecoders.fromIssuerLocation(issuer);
+            validator = JwtValidators.createDefaultWithIssuer(issuer);
+        } else {
+            decoder = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(secret(properties), "HmacSHA256"))
+                    .macAlgorithm(MacAlgorithm.HS256)
+                    .build();
+            validator = JwtValidators.createDefault();
         }
-        return NimbusJwtDecoder.withSecretKey(new SecretKeySpec(key, "HmacSHA256"))
-                .macAlgorithm(MacAlgorithm.HS256).build();
+        if (properties.audience() != null && !properties.audience().isBlank()) {
+            validator = new DelegatingOAuth2TokenValidator<>(
+                    validator,
+                    new JwtClaimValidator<List<String>>(
+                            "aud", audiences -> audiences != null && audiences.contains(properties.audience())));
+        }
+        decoder.setJwtValidator(validator);
+        return decoder;
     }
 
     @Bean
-    UserDetailsService opsUsers(@Value("${lottery.ops.enabled:false}") boolean enabled,
-                                @Value("${lottery.ops.username:}") String username,
-                                @Value("${lottery.ops.password:}") String password) {
+    UserDetailsService opsUsers(
+            @Value("${lottery.ops.enabled:false}") boolean enabled,
+            @Value("${lottery.ops.username:}") String username,
+            @Value("${lottery.ops.password:}") String password) {
         if (!enabled) {
             return new InMemoryUserDetailsManager();
         }
-        if (username.isBlank() || password.length() < 12
-                || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+        if (username.isBlank() || password.length() < 12 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalStateException(
                     "Set an operations username and a password of 12 or more characters (max 72 UTF-8 bytes)");
         }
         String encoded = "{bcrypt}" + new BCryptPasswordEncoder().encode(password);
-        return new InMemoryUserDetailsManager(User.withUsername(username).password(encoded).roles("LOTTERY_OPS").build());
+        return new InMemoryUserDetailsManager(User.withUsername(username)
+                .password(encoded)
+                .roles("LOTTERY_OPS")
+                .build());
+    }
+
+    private static byte[] secret(LotterySecurityProperties properties) {
+        byte[] key = properties.jwtSecret() == null
+                ? new byte[0]
+                : properties.jwtSecret().getBytes(StandardCharsets.UTF_8);
+        if (key.length < 32) {
+            throw new IllegalStateException(
+                    "Set lottery.security.issuer-uri, or lottery.security.jwt-secret with at least 32 bytes");
+        }
+        return key;
     }
 }

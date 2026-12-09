@@ -27,11 +27,21 @@ spring:
       # Offsets are committed by the listener only after the work is done.
       ack-mode: manual_immediate
       missing-topics-fatal: false
+      # Continues the HTTP request's trace in the listener (trace id in the Kafka headers).
+      observation-enabled: true
+    template:
+      observation-enabled: true
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       timeout: 3s
+  cache:
+    # Local cache per instance; without this, Spring Boot would pick Redis because it is on the classpath.
+    type: caffeine
+    cache-names: strategies, awards, ruleTrees
+    caffeine:
+      spec: maximumSize=1000,expireAfterWrite=60s
 
 lottery:
   datasource:
@@ -43,21 +53,22 @@ lottery:
       password: ${DB_PASSWORD:lottery}
     shards:
       - url: ${DB_SHARD1_URL:jdbc:mysql://localhost:3306/lottery_01}
-        username: ${DB_USERNAME:lottery}
-        password: ${DB_PASSWORD:lottery}
       - url: ${DB_SHARD2_URL:jdbc:mysql://localhost:3306/lottery_02}
-        username: ${DB_USERNAME:lottery}
-        password: ${DB_PASSWORD:lottery}
   security:
-    # Shared HS256 key used to verify user tokens. Must be at least 32 bytes.
-    jwt-secret: ${LOTTERY_JWT_SECRET}
+    # Identity provider (a Keycloak realm): tokens are verified with its public keys.
+    issuer-uri: ${LOTTERY_ISSUER_URI:}
+    # Without an identity provider: shared HS256 key of at least 32 bytes (local runs and tests).
+    jwt-secret: ${LOTTERY_JWT_SECRET:}
+  rate-limit:
+    draws: 5
+    window: 1s
   ids:
     worker-id: ${LOTTERY_WORKER_ID:0}
   jobs:
     activity-state-cron: "0 * * * * *"
     invoice-retry-delay: PT1M
   reservation:
-    recovery-delay-ms: 60000
+    recovery-delay: PT1M
   award:
     provider-url: ${LOTTERY_AWARD_PROVIDER_URL:}
     simulation-enabled: ${LOTTERY_AWARD_SIMULATION_ENABLED:false}
@@ -67,8 +78,11 @@ lottery:
     password: ${LOTTERY_OPS_PASSWORD:}
 
 mybatis:
-  mapper-locations: classpath:/mybatis/mapper/*.xml
-  config-location: classpath:/mybatis/config/mybatis-config.xml
+  mapper-locations: classpath*:mybatis/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    # Fills record constructors from the selected columns by name.
+    arg-name-based-constructor-auto-mapping: true
 
 management:
   endpoints:
@@ -79,6 +93,20 @@ management:
     health:
       probes:
         enabled: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+    # Trace and span ids are always added to the logs; spans are only sent when an OTLP collector is configured.
+    export:
+      enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+  observations:
+    key-values:
+      application: lottery
 
 springdoc:
   swagger-ui:

@@ -2,7 +2,6 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
-COPY lottery-common/pom.xml lottery-common/
 COPY lottery-domain/pom.xml lottery-domain/
 COPY lottery-infrastructure/pom.xml lottery-infrastructure/
 COPY lottery-application/pom.xml lottery-application/
@@ -17,5 +16,6 @@ RUN useradd --system --uid 1001 lottery
 USER lottery
 WORKDIR /app
 COPY --from=build /src/lottery-interfaces/target/lottery.jar app.jar
+ENV LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
 EXPOSE 8081
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

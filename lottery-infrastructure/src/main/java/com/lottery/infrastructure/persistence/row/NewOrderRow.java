@@ -1,0 +1,39 @@
+package com.lottery.infrastructure.persistence.row;
+
+import com.lottery.domain.award.InvoiceState;
+import com.lottery.domain.award.WinningOrder;
+import java.time.LocalDateTime;
+
+/** Values inserted into {@code user_strategy_export}. {@code uuid} holds the take id, which is unique. */
+public record NewOrderRow(
+        String userId,
+        long activityId,
+        long orderId,
+        long strategyId,
+        int strategyMode,
+        int grantType,
+        LocalDateTime grantDate,
+        String awardId,
+        int awardType,
+        String awardName,
+        String awardContent,
+        String uuid,
+        int mqState) {
+
+    public static NewOrderRow of(WinningOrder order) {
+        return new NewOrderRow(
+                order.userId(),
+                order.activityId(),
+                order.orderId(),
+                order.strategy().strategyId(),
+                order.strategy().mode().code(),
+                order.strategy().grantType(),
+                order.strategy().grantDate(),
+                order.award().awardId(),
+                order.award().type().code(),
+                order.award().name(),
+                order.award().content(),
+                String.valueOf(order.takeId()),
+                InvoiceState.PENDING.code());
+    }
+}

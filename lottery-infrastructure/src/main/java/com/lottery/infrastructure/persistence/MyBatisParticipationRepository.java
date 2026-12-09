@@ -1,0 +1,65 @@
+package com.lottery.infrastructure.persistence;
+
+import com.lottery.domain.activity.NewTake;
+import com.lottery.domain.activity.Participation;
+import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.shared.ErrorCode;
+import com.lottery.domain.shared.LotteryException;
+import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
+import com.lottery.infrastructure.sharding.ShardTransactions;
+import java.util.Optional;
+import java.util.OptionalInt;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class MyBatisParticipationRepository implements ParticipationRepository {
+
+    private final ParticipationMapper participations;
+    private final ShardTransactions shards;
+
+    public MyBatisParticipationRepository(ParticipationMapper participations, ShardTransactions shards) {
+        this.participations = participations;
+        this.shards = shards;
+    }
+
+    @Override
+    public Optional<Participation.Resumed> findUnfinished(String userId, long activityId) {
+        return Optional.ofNullable(shards.forUser(userId, status -> participations.findUnfinished(userId, activityId)))
+                .map(take -> new Participation.Resumed(take.takeId(), take.strategyId()));
+    }
+
+    @Override
+    public OptionalInt participationsLeft(String userId, long activityId) {
+        Integer left = shards.forUser(userId, status -> participations.participationsLeft(userId, activityId));
+        return left == null ? OptionalInt.empty() : OptionalInt.of(left);
+    }
+
+    @Override
+    public void record(NewTake take) {
+        try {
+            shards.forUser(take.userId(), status -> {
+                if (take.first()) {
+                    participations.insertCount(take);
+                } else if (participations.decrementLeft(take.userId(), take.activityId()) == 0) {
+                    throw concurrentRequest(take);
+                }
+                // The uuid (user, activity, sequence) is unique: two requests cannot both use participation n.
+                participations.insertTake(take, take.userId() + "_" + take.activityId() + "_" + take.sequence());
+                return null;
+            });
+        } catch (DuplicateKeyException e) {
+            throw concurrentRequest(take);
+        }
+    }
+
+    @Override
+    public boolean markDrawn(String userId, long activityId, long takeId) {
+        return shards.forUser(userId, status -> participations.markDrawn(userId, activityId, takeId) == 1);
+    }
+
+    private static LotteryException concurrentRequest(NewTake take) {
+        return new LotteryException(
+                ErrorCode.CONCURRENT_REQUEST, "Another request is taking part in activity " + take.activityId());
+    }
+}

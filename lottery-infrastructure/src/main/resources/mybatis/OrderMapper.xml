@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lottery.infrastructure.persistence.mapper.OrderMapper">
+
+    <sql id="orderColumns">user_id, order_id, award_id, award_type, award_name, award_content, grant_state</sql>
+
+    <insert id="insert">
+        INSERT INTO user_strategy_export
+            (user_id, activity_id, order_id, strategy_id, strategy_mode, grant_type, grant_date, grant_state,
+             award_id, award_type, award_name, award_content, uuid, mq_state)
+        VALUES (#{userId}, #{activityId}, #{orderId}, #{strategyId}, #{strategyMode}, #{grantType}, #{grantDate}, 0,
+                #{awardId}, #{awardType}, #{awardName}, #{awardContent}, #{uuid}, #{mqState})
+    </insert>
+
+    <select id="hasRecordedDraw" resultType="boolean" useCache="false">
+        SELECT EXISTS (SELECT 1 FROM user_strategy_export WHERE user_id = #{userId} AND uuid = #{uuid})
+    </select>
+
+    <select id="lockForDelivery" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export
+        WHERE user_id = #{userId} AND order_id = #{orderId}
+        FOR UPDATE
+    </select>
+
+    <update id="markDelivered">
+        UPDATE user_strategy_export
+        SET grant_state = 1, grant_date = CURRENT_TIMESTAMP(3), update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId} AND award_id = #{awardId}
+          AND (grant_state IS NULL OR grant_state &lt;&gt; 1)
+    </update>
+
+    <!-- A published invoice (1) is final: a late failure callback must not mark it failed again. -->
+    <update id="markInvoice">
+        UPDATE user_strategy_export SET mq_state = #{state}, update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId} AND (mq_state IS NULL OR mq_state &lt;&gt; 1)
+    </update>
+
+    <!-- Failed for over a minute, or never published within five minutes (the process stopped first). -->
+    <select id="pendingInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export
+        WHERE (mq_state = 2 AND update_time &lt; TIMESTAMPADD(MINUTE, -1, CURRENT_TIMESTAMP))
+           OR ((mq_state = 0 OR mq_state IS NULL) AND create_time &lt; TIMESTAMPADD(MINUTE, -5, CURRENT_TIMESTAMP))
+        ORDER BY update_time, id
+        LIMIT 100
+    </select>
+</mapper>

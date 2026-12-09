@@ -1,0 +1,42 @@
+{
+  "realm": "lottery",
+  "enabled": true,
+  "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      {"name": "lottery-admin", "description": "Creates and reviews activities"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "lottery-web",
+      "description": "Local testing client (password grant is for development only)",
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:*"],
+      "webOrigins": ["+"]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.test",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Player",
+      "credentials": [{"type": "password", "value": "alice", "temporary": false}]
+    },
+    {
+      "username": "nora",
+      "enabled": true,
+      "email": "nora@example.test",
+      "emailVerified": true,
+      "firstName": "Nora",
+      "lastName": "Marketing",
+      "credentials": [{"type": "password", "value": "nora", "temporary": false}],
+      "realmRoles": ["lottery-admin"]
+    }
+  ]
+}

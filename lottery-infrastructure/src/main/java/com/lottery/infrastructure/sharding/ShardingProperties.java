@@ -1,9 +1,8 @@
 package com.lottery.infrastructure.sharding;
 
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
-
-import java.util.List;
 
 /**
  * Database layout, bound from {@code lottery.datasource}.
@@ -15,11 +14,12 @@ import java.util.List;
  * @param demoData   also load the demo activity (local runs only)
  */
 @ConfigurationProperties("lottery.datasource")
-public record ShardingProperties(Database main,
-                                 List<Database> shards,
-                                 @DefaultValue("4") int tableCount,
-                                 @DefaultValue("true") boolean migrate,
-                                 @DefaultValue("false") boolean demoData) {
+public record ShardingProperties(
+        Database main,
+        List<Database> shards,
+        @DefaultValue("4") int tableCount,
+        @DefaultValue("true") boolean migrate,
+        @DefaultValue("false") boolean demoData) {
 
     /**
      * Connection settings of one database. A shard without credentials uses those of the main database.

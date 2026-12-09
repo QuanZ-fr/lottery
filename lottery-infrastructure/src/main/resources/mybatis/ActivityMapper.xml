@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lottery.infrastructure.persistence.mapper.ActivityMapper">
+
+    <sql id="columns">
+        activity_id, activity_name, activity_desc, begin_date_time, end_date_time,
+        stock_count, stock_surplus_count, take_count, strategy_id, state, creator
+    </sql>
+
+    <sql id="filters">
+        <where>
+            <if test="activityId != null">AND activity_id = #{activityId}</if>
+            <if test="name != null">AND activity_name = #{name}</if>
+            <if test="creator != null">AND creator = #{creator}</if>
+        </where>
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO activity (<include refid="columns"/>)
+        VALUES (#{activityId}, #{activityName}, #{activityDesc}, #{beginDateTime}, #{endDateTime},
+                #{stockCount}, #{stockSurplusCount}, #{takeCount}, #{strategyId}, #{state}, #{creator})
+    </insert>
+
+    <select id="findById" resultType="com.lottery.infrastructure.persistence.row.ActivityRow">
+        SELECT <include refid="columns"/> FROM activity WHERE activity_id = #{activityId}
+    </select>
+
+    <update id="changeState">
+        UPDATE activity SET state = #{to}, update_time = CURRENT_TIMESTAMP(3)
+        WHERE activity_id = #{activityId} AND state = #{from}
+    </update>
+
+    <select id="findScheduled" resultType="com.lottery.infrastructure.persistence.row.ActivityRow">
+        SELECT <include refid="columns"/> FROM activity
+        WHERE activity_id &gt; #{after} AND state IN (4, 5)
+        ORDER BY activity_id
+        LIMIT #{limit}
+    </select>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM activity <include refid="filters"/>
+    </select>
+
+    <select id="search" resultType="com.lottery.infrastructure.persistence.row.ActivityRow">
+        SELECT <include refid="columns"/> FROM activity
+        <include refid="filters"/>
+        ORDER BY activity_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <update id="lowerStockSurplus">
+        UPDATE activity SET stock_surplus_count = #{surplus}, update_time = CURRENT_TIMESTAMP(3)
+        WHERE activity_id = #{activityId} AND stock_surplus_count &gt; #{surplus}
+    </update>
+</mapper>
