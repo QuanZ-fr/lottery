@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import java.time.Clock;
@@ -26,6 +27,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class ActivityParticipationTest {
 
     private static final String USER = "user-1";
+
+    private static final TakeRef TAKE = new TakeRef(USER, 42L);
 
     @Mock
     ActivityRepository activities;
@@ -50,9 +53,9 @@ class ActivityParticipationTest {
         when(activities.find(1L)).thenReturn(Optional.of(activity));
         when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
         when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
-        when(stock.take(activity)).thenReturn(OptionalInt.of(99));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(99));
 
-        Participation result = participation.join(USER, 1L);
+        Participation result = participation.join(USER, 1L, null);
 
         assertThat(result).isEqualTo(new Participation.Started(42L, 10L, 99));
         ArgumentCaptor<NewTake> take = ArgumentCaptor.forClass(NewTake.class);
@@ -60,6 +63,7 @@ class ActivityParticipationTest {
         assertThat(take.getValue().sequence()).isEqualTo(1);
         assertThat(take.getValue().first()).isTrue();
         assertThat(take.getValue().takenAt()).isEqualTo(NOW);
+        verify(stock).confirm(1L, TAKE);
     }
 
     @Test
@@ -68,9 +72,9 @@ class ActivityParticipationTest {
         when(activities.find(1L)).thenReturn(Optional.of(activity));
         when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
         when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.of(1));
-        when(stock.take(activity)).thenReturn(OptionalInt.of(5));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(5));
 
-        participation.join(USER, 1L);
+        participation.join(USER, 1L, null);
 
         ArgumentCaptor<NewTake> take = ArgumentCaptor.forClass(NewTake.class);
         verify(participations).record(take.capture());
@@ -82,8 +86,8 @@ class ActivityParticipationTest {
         Participation.Resumed unfinished = new Participation.Resumed(7L, 10L);
         when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.of(unfinished));
 
-        assertThat(participation.join(USER, 1L)).isSameAs(unfinished);
-        verify(stock, never()).take(any());
+        assertThat(participation.join(USER, 1L, null)).isSameAs(unfinished);
+        verify(stock, never()).take(any(), any());
     }
 
     @Test
@@ -92,9 +96,9 @@ class ActivityParticipationTest {
         when(activities.find(1L)).thenReturn(Optional.of(activity));
         when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
         when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
-        when(stock.take(activity)).thenReturn(OptionalInt.empty());
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.empty());
 
-        assertThatThrownBy(() -> participation.join(USER, 1L))
+        assertThatThrownBy(() -> participation.join(USER, 1L, null))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.SOLD_OUT));
         verify(participations, never()).record(any());
@@ -107,12 +111,80 @@ class ActivityParticipationTest {
         when(activities.find(1L)).thenReturn(Optional.of(activity));
         when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
         when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
-        when(stock.take(activity)).thenReturn(OptionalInt.of(99));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(99));
         LotteryException concurrent = new LotteryException(ErrorCode.CONCURRENT_REQUEST, "taken");
         doThrow(concurrent).when(participations).record(any());
 
-        assertThatThrownBy(() -> participation.join(USER, 1L)).isSameAs(concurrent);
-        verify(stock).giveBack(1L);
+        assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(concurrent);
+        verify(stock).giveBack(1L, TAKE);
+    }
+
+    @Test
+    void repeatKeyReusesCompletedOrUnfinishedParticipationWithoutTakingStock() {
+        when(participations.findByRequestKey(USER, "done"))
+                .thenReturn(Optional.of(new RecordedTake(7L, 1L, 10L, TakeState.DRAWN)));
+        when(participations.findByRequestKey(USER, "pending"))
+                .thenReturn(Optional.of(new RecordedTake(8L, 1L, 10L, TakeState.UNFINISHED)));
+
+        assertThat(participation.join(USER, 1L, "done")).isEqualTo(new Participation.Completed(7L, 10L));
+        assertThat(participation.join(USER, 1L, "pending")).isEqualTo(new Participation.Resumed(8L, 10L));
+        verify(stock, never()).take(any(), any());
+    }
+
+    @Test
+    void rejectsBlankKeysAndKeysAlreadyUsedByAnotherActivity() {
+        when(participations.findByRequestKey(USER, "old"))
+                .thenReturn(Optional.of(new RecordedTake(7L, 2L, 10L, TakeState.DRAWN)));
+
+        assertThatThrownBy(() -> participation.join(USER, 1L, " "))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_REQUEST));
+        assertThatThrownBy(() -> participation.join(USER, 1L, "old"))
+                .isInstanceOfSatisfying(
+                        LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED));
+    }
+
+    @Test
+    void newKeyIsStoredEvenIfAnotherDrawIsUnfinished() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(99));
+
+        assertThat(participation.join(USER, 1L, "new")).isInstanceOf(Participation.Started.class);
+
+        ArgumentCaptor<NewTake> take = ArgumentCaptor.forClass(NewTake.class);
+        verify(participations).record(take.capture());
+        assertThat(take.getValue().requestKey()).isEqualTo("new");
+        verify(participations, never()).findUnfinished(USER, 1L);
+    }
+
+    @Test
+    void concurrentSameKeyReleasesOnlyTheLosingReservationAndReturnsTheWinner() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(99));
+        when(participations.findByRequestKey(USER, "same"))
+                .thenReturn(Optional.empty(), Optional.of(new RecordedTake(7L, 1L, 10L, TakeState.DRAWN)));
+        doThrow(new LotteryException(ErrorCode.CONCURRENT_REQUEST, "racing insert"))
+                .when(participations)
+                .record(any());
+
+        assertThat(participation.join(USER, 1L, "same")).isEqualTo(new Participation.Completed(7L, 10L));
+        verify(stock).giveBack(1L, TAKE);
+        verify(stock, never()).confirm(1L, TAKE);
+    }
+
+    @Test
+    void ambiguousDatabaseFailureLeavesTheUnitForReconciliation() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.of(99));
+        IllegalStateException failure = new IllegalStateException("Commit response lost");
+        doThrow(failure).when(participations).record(any());
+
+        assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(failure);
+        verify(stock, never()).giveBack(1L, TAKE);
+        verify(stock, never()).confirm(1L, TAKE);
     }
 
     @Test
@@ -120,7 +192,7 @@ class ActivityParticipationTest {
         when(participations.findUnfinished(USER, 9L)).thenReturn(Optional.empty());
         when(activities.find(9L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> participation.join(USER, 9L))
+        assertThatThrownBy(() -> participation.join(USER, 9L, null))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.ACTIVITY_NOT_FOUND));
     }

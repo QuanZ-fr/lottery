@@ -6,7 +6,8 @@ import com.lottery.domain.activity.ActivitySearch;
 import com.lottery.domain.shared.Page;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
@@ -19,16 +20,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 /** Read-only activity search for operators, served under {@code /ops} with its own login. */
 @RestController
 @RequestMapping("/ops")
 @ConditionalOnProperty(name = "lottery.ops.enabled", havingValue = "true")
 public class ActivityOpsController {
-
-    private static final int MAX_PAGE_SIZE = 100;
-    private static final int MAX_FILTER_LENGTH = 64;
 
     private final ActivityAdminService activities;
 
@@ -57,29 +54,18 @@ public class ActivityOpsController {
             @RequestParam(required = false) Long activityId,
             @RequestParam(required = false) String activityName,
             @RequestParam(required = false) String creator) {
-        if (page < 1 || size < 1 || size > MAX_PAGE_SIZE || (activityId != null && activityId < 1)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid page, page size or activity ID");
-        }
-        Page<Activity> result =
-                activities.search(new ActivitySearch(activityId, filter(activityName), filter(creator), page, size));
+        // Same rules as the admin API: ActivitySearch trims the filters and checks lengths and paging.
+        Page<Activity> result = activities.search(new ActivitySearch(activityId, activityName, creator, page, size));
         return new ActivityPage(
                 result.total(), result.items().stream().map(ActivityRow::of).toList());
     }
 
-    private static String filter(String input) {
-        if (input == null || input.isBlank()) {
-            return null;
-        }
-        String value = input.trim();
-        if (value.length() > MAX_FILTER_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filter is too long");
-        }
-        return value;
-    }
-
     public record ActivityPage(long total, List<ActivityRow> rows) {}
 
-    /** Ids are strings so that the browser shows ids above JavaScript's safe integer range exactly. */
+    /**
+     * Ids are strings so that the browser shows ids above JavaScript's safe integer range exactly; times carry
+     * their UTC offset so that the browser shows them in the operator's time zone.
+     */
     public record ActivityRow(
             String activityId,
             String activityName,
@@ -87,8 +73,8 @@ public class ActivityOpsController {
             int state,
             int stockCount,
             int stockSurplusCount,
-            LocalDateTime beginDateTime,
-            LocalDateTime endDateTime) {
+            OffsetDateTime beginDateTime,
+            OffsetDateTime endDateTime) {
 
         static ActivityRow of(Activity activity) {
             return new ActivityRow(
@@ -98,8 +84,8 @@ public class ActivityOpsController {
                     activity.state().code(),
                     activity.stockCount(),
                     activity.stockSurplusCount(),
-                    activity.beginTime(),
-                    activity.endTime());
+                    activity.beginTime().atOffset(ZoneOffset.UTC),
+                    activity.endTime().atOffset(ZoneOffset.UTC));
         }
     }
 }

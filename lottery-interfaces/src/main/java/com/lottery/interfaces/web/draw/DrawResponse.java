@@ -6,8 +6,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /** Result of one draw. A draw without a prize is a normal outcome, not an error. */
 public record DrawResponse(
-        @Schema(description = "Activity the user took part in")
-        long activityId,
+        @Schema(description = "Activity the user took part in, as a string: ids can exceed JavaScript's safe integers")
+        String activityId,
 
         @Schema(description = "Whether the draw won a prize")
         boolean won,
@@ -24,8 +24,8 @@ public record DrawResponse(
 
     static DrawResponse of(DrawOutcome outcome) {
         return switch (outcome) {
-            case DrawOutcome.Won won -> new DrawResponse(won.activityId(), true, Prize.of(won.award()));
-            case DrawOutcome.Lost lost -> new DrawResponse(lost.activityId(), false, null);
+            case DrawOutcome.Won won -> new DrawResponse(String.valueOf(won.activityId()), true, Prize.of(won.award()));
+            case DrawOutcome.Lost lost -> new DrawResponse(String.valueOf(lost.activityId()), false, null);
         };
     }
 }

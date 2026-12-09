@@ -6,6 +6,7 @@ import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.activity.ActivityParticipation;
 import com.lottery.domain.activity.Participation;
 import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.activity.TakeState;
 import com.lottery.domain.award.Award;
 import com.lottery.domain.award.OrderRepository;
 import com.lottery.domain.award.WinningOrder;
@@ -19,11 +20,15 @@ import com.lottery.domain.strategy.DrawReservationRepository.Outcome;
 import com.lottery.domain.strategy.PrizeDraw;
 import com.lottery.domain.strategy.StrategyRepository;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 /**
  * The draw use case: take part, reserve the result in the main database, record it in the user's shard,
  * then publish the prize for delivery. See {@code docs/reliability.md} for the failure cases.
+ *
+ * <p>A participation is drawn once. A request that finds it already drawn, by itself or a concurrent request,
+ * answers with that earlier result instead of an error.
  */
 @Service
 public class DrawService {
@@ -63,71 +68,106 @@ public class DrawService {
     }
 
     /**
-     * @throws LotteryException when the activity refuses the user or a concurrent request of the same user won
+     * @param requestKey the client's idempotency key, or {@code null}: a retry with the same key gets the result
+     *     of the first request instead of a new draw
+     * @throws LotteryException when the activity refuses the user
      */
-    public DrawOutcome draw(String userId, long activityId) {
-        return metrics.recordDraw(() -> drawOnce(userId, activityId));
+    public DrawOutcome draw(String userId, long activityId, String requestKey) {
+        return metrics.recordDraw(() -> drawOnce(userId, activityId, requestKey));
     }
 
-    /** Draws in the activity the rule tree picks for the user's profile (for example age and gender). */
-    public DrawOutcome drawForProfile(String userId, long treeId, Map<String, String> facts) {
+    /**
+     * Draws in the activity the rule tree picks for the user's profile (for example age and gender). The profile
+     * comes from the client, so it only <em>chooses</em> an activity; who may take part is decided by the
+     * activity itself, as for a direct draw.
+     */
+    public DrawOutcome drawForProfile(String userId, long treeId, Map<String, String> facts, String requestKey) {
+        if (requestKey != null) {
+            var earlier = participations.findByRequestKey(userId, requestKey);
+            if (earlier.isPresent()) {
+                return draw(userId, earlier.get().activityId(), requestKey);
+            }
+        }
         long activityId = rules.decide(treeId, facts)
                 .map(Long::parseLong)
                 .orElseThrow(
                         () -> new LotteryException(ErrorCode.NO_MATCHING_ACTIVITY, "No activity matches this profile"));
-        return draw(userId, activityId);
+        return draw(userId, activityId, requestKey);
     }
 
-    private DrawOutcome drawOnce(String userId, long activityId) {
-        Participation taken = participation.join(userId, activityId);
-        if (taken instanceof Participation.Started started) {
-            events.participationTaken(new ParticipationEvent(activityId, userId, started.remainingStock()));
-        }
+    private DrawOutcome drawOnce(String userId, long activityId, String requestKey) {
+        Participation taken = participation.join(userId, activityId, requestKey);
+        return switch (taken) {
+            case Participation.Completed completed -> earlierResult(userId, activityId, completed.takeId());
+            case Participation.Started started -> {
+                events.participationTaken(new ParticipationEvent(activityId, userId, started.remainingStock()));
+                yield drawTake(userId, activityId, taken, true);
+            }
+            case Participation.Resumed resumed -> drawTake(userId, activityId, resumed, true);
+        };
+    }
+
+    private DrawOutcome drawTake(String userId, long activityId, Participation taken, boolean mayRetry) {
         long strategyId = taken.strategyId();
         DrawReservation reservation =
                 reservations.reserve(taken.takeId(), userId, strategyId, () -> prizeDraw.selectAward(strategyId));
-        return reservation.won()
-                ? settleWin(userId, activityId, taken, reservation)
-                : settleLoss(userId, activityId, taken, reservation);
-    }
-
-    private DrawOutcome settleLoss(String userId, long activityId, Participation taken, DrawReservation reservation) {
-        Outcome outcome = reservations.settle(
-                reservation.id(),
-                locked -> participations.markDrawn(userId, activityId, taken.takeId())
+        Optional<WinningOrder> order = reservation.won()
+                ? Optional.of(winningOrder(userId, activityId, taken, reservation))
+                : Optional.empty();
+        Outcome outcome = reservations.settle(reservation.id(), locked -> order.map(this::recordWin)
+                .orElseGet(() -> participations.markDrawn(userId, activityId, taken.takeId())
                         ? Outcome.RECORDED
-                        : Outcome.RELEASED);
-        if (outcome == Outcome.RELEASED) {
-            throw alreadyDrawn(taken);
-        }
-        return new DrawOutcome.Lost(activityId);
+                        : Outcome.RELEASED));
+        return switch (outcome) {
+            case RECORDED -> {
+                order.ifPresent(win -> events.publishInvoice(win.invoice()));
+                yield order.<DrawOutcome>map(win -> new DrawOutcome.Won(activityId, win.award()))
+                        .orElseGet(() -> new DrawOutcome.Lost(activityId));
+            }
+            case CONFIRMED ->
+                order.<DrawOutcome>map(win -> new DrawOutcome.Won(activityId, win.award()))
+                        .orElseGet(() -> new DrawOutcome.Lost(activityId));
+            case RELEASED, EXPIRED -> unsettled(userId, activityId, taken, mayRetry);
+        };
     }
 
-    private DrawOutcome settleWin(String userId, long activityId, Participation taken, DrawReservation reservation) {
+    private Outcome recordWin(WinningOrder order) {
+        if (orders.recordWin(order)) {
+            return Outcome.RECORDED;
+        }
+        // An earlier attempt may have written the shard and then failed before confirming the reservation.
+        return orders.hasRecordedDraw(order.userId(), order.takeId()) ? Outcome.CONFIRMED : Outcome.RELEASED;
+    }
+
+    /**
+     * This request's reservation did not settle: either the participation was drawn meanwhile (answer with that
+     * result) or its reservation expired before the draw finished (draw it again, once).
+     */
+    private DrawOutcome unsettled(String userId, long activityId, Participation taken, boolean mayRetry) {
+        Optional<TakeState> state = participations.takeState(userId, taken.takeId());
+        if (state.equals(Optional.of(TakeState.DRAWN))) {
+            return earlierResult(userId, activityId, taken.takeId());
+        }
+        if (state.equals(Optional.of(TakeState.UNFINISHED)) && mayRetry) {
+            return drawTake(userId, activityId, taken, false);
+        }
+        throw new LotteryException(
+                ErrorCode.CONCURRENT_REQUEST, "The draw of participation " + taken.takeId() + " did not finish; retry");
+    }
+
+    private DrawOutcome earlierResult(String userId, long activityId, long takeId) {
+        return orders.findPrize(userId, takeId)
+                .<DrawOutcome>map(award -> new DrawOutcome.Won(activityId, award))
+                .orElseGet(() -> new DrawOutcome.Lost(activityId));
+    }
+
+    private WinningOrder winningOrder(
+            String userId, long activityId, Participation taken, DrawReservation reservation) {
         Award award = strategies
                 .findAward(reservation.awardId())
                 .orElseThrow(
                         () -> new LotteryException(ErrorCode.AWARD_NOT_FOUND, "No award " + reservation.awardId()));
-        WinningOrder order = new WinningOrder(
+        return new WinningOrder(
                 ids.nextId(), userId, activityId, taken.takeId(), prizeDraw.strategy(taken.strategyId()), award);
-        Outcome outcome = reservations.settle(reservation.id(), locked -> {
-            if (orders.recordWin(order)) {
-                return Outcome.RECORDED;
-            }
-            // An earlier attempt may have written the shard and then failed before confirming the reservation.
-            return orders.hasRecordedDraw(userId, taken.takeId()) ? Outcome.CONFIRMED : Outcome.RELEASED;
-        });
-        if (outcome == Outcome.RELEASED) {
-            throw alreadyDrawn(taken);
-        }
-        if (outcome == Outcome.RECORDED) {
-            events.publishInvoice(order.invoice());
-        }
-        return new DrawOutcome.Won(activityId, award);
-    }
-
-    private static LotteryException alreadyDrawn(Participation taken) {
-        return new LotteryException(
-                ErrorCode.CONCURRENT_REQUEST, "Participation " + taken.takeId() + " was drawn by another request");
     }
 }

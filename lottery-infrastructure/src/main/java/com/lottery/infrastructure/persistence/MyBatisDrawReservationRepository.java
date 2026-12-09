@@ -55,8 +55,8 @@ public class MyBatisDrawReservationRepository implements DrawReservationReposito
     }
 
     @Override
-    public List<Long> expiredReservationIds() {
-        return reservations.expiredIds();
+    public List<Long> expiredReservationIds(long afterId, int limit) {
+        return reservations.expiredIds(afterId, limit);
     }
 
     @Override
@@ -66,7 +66,7 @@ public class MyBatisDrawReservationRepository implements DrawReservationReposito
 
     private Outcome resolve(DrawReservation reservation, Function<DrawReservation, Outcome> recordResult) {
         if (reservation == null) {
-            return Outcome.RELEASED;
+            return Outcome.EXPIRED;
         }
         if (reservation.state() == DrawReservation.State.CONFIRMED) {
             return Outcome.CONFIRMED;

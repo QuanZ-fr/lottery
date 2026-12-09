@@ -11,6 +11,7 @@ import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardType;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
+import com.lottery.domain.strategy.GrantType;
 import com.lottery.domain.strategy.Strategy;
 import com.lottery.domain.strategy.StrategyAward;
 import com.lottery.domain.strategy.StrategyMode;
@@ -151,7 +152,7 @@ class MyBatisActivityRepositoryTest {
                 strategyId,
                 "",
                 StrategyMode.SINGLE,
-                1,
+                GrantType.IMMEDIATE,
                 null,
                 List.of(new StrategyAward("award-" + id, "Coupon", 10, 10, new BigDecimal("0.000125"))));
         return new NewActivity(

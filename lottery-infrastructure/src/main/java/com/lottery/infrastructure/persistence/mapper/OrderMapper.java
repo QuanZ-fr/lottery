@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Param;
 
 /** {@code user_strategy_export}, split into several tables in each user database. */
 @Mapper
-@ShardedTable
+@ShardedTable("user_strategy_export")
 public interface OrderMapper {
 
     void insert(NewOrderRow order);
@@ -23,4 +23,10 @@ public interface OrderMapper {
     void markInvoice(@Param("userId") String userId, @Param("orderId") long orderId, @Param("state") int state);
 
     List<OrderRow> pendingInvoices();
+
+    OrderRow findByTake(@Param("userId") String userId, @Param("uuid") String uuid);
+
+    List<OrderRow> undeliveredInvoices();
+
+    void markResent(@Param("userId") String userId, @Param("orderId") long orderId);
 }

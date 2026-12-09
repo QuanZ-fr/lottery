@@ -1,6 +1,7 @@
 package com.lottery.infrastructure.persistence.mapper;
 
 import com.lottery.domain.activity.NewTake;
+import com.lottery.infrastructure.persistence.row.RecordedTakeRow;
 import com.lottery.infrastructure.persistence.row.TakeRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -11,7 +12,13 @@ public interface ParticipationMapper {
 
     TakeRow findUnfinished(@Param("userId") String userId, @Param("activityId") long activityId);
 
+    RecordedTakeRow findByRequestKey(@Param("userId") String userId, @Param("requestKey") String requestKey);
+
+    Integer takeState(@Param("userId") String userId, @Param("takeId") long takeId);
+
     Integer participationsLeft(@Param("userId") String userId, @Param("activityId") long activityId);
+
+    long countTakes(@Param("activityId") long activityId);
 
     void insertCount(@Param("take") NewTake take);
 

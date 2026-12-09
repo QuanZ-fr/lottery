@@ -1,9 +1,9 @@
 {
-  "activityId": 200001,
+  "activityId": "200001",
   "name": "Summer draw",
   "description": "Prizes for loyal customers",
-  "beginTime": "2026-06-01T00:00:00",
-  "endTime": "2030-06-30T23:59:59",
+  "beginTime": "2026-06-01T00:00:00Z",
+  "endTime": "2030-06-30T23:59:59Z",
   "stock": 1000,
   "participationsPerUser": 3,
   "awards": [
@@ -12,7 +12,7 @@
     {"awardId": "S-3", "type": "DESCRIPTION", "name": "Thank you", "content": "Better luck next time"}
   ],
   "strategy": {
-    "strategyId": 20001,
+    "strategyId": "20001",
     "description": "One draw, independent chances",
     "mode": "SINGLE",
     "awards": [

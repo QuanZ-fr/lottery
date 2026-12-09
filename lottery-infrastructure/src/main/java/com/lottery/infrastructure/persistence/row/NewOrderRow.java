@@ -27,7 +27,7 @@ public record NewOrderRow(
                 order.orderId(),
                 order.strategy().strategyId(),
                 order.strategy().mode().code(),
-                order.strategy().grantType(),
+                order.strategy().grantType().code(),
                 order.strategy().grantDate(),
                 order.award().awardId(),
                 order.award().type().code(),

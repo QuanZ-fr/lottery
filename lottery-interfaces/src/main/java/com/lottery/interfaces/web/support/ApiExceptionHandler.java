@@ -10,10 +10,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
- * Turns errors of the {@code /api} controllers into RFC 9457 problem details with a stable {@code code}
- * property. Request validation errors are handled by the base class (400).
+ * Turns errors of the controllers into RFC 9457 problem details with a stable {@code code} property:
+ *
+ * <ul>
+ *   <li>{@link LotteryException}: the client's request (400) or a business rule (404, 409, 422);
+ *   <li>malformed requests detected by Spring (bad JSON, failed bean validation...): 400, by the base class;
+ *   <li>anything else, including corrupt data and unavailable systems: 500, logged, with no details sent.
+ * </ul>
  */
-@RestControllerAdvice(basePackages = "com.lottery.interfaces.web")
+@RestControllerAdvice(basePackages = "com.lottery.interfaces")
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
@@ -22,6 +27,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail refused(LotteryException e) {
         HttpStatus status =
                 switch (e.code().category()) {
+                    case INVALID -> HttpStatus.BAD_REQUEST;
                     case NOT_FOUND -> HttpStatus.NOT_FOUND;
                     case CONFLICT -> HttpStatus.CONFLICT;
                     case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
@@ -29,13 +35,6 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, e.getMessage());
         problem.setTitle("Request refused");
         problem.setProperty("code", e.code().name());
-        return problem;
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    ProblemDetail invalid(IllegalArgumentException e) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
-        problem.setProperty("code", "INVALID_REQUEST");
         return problem;
     }
 

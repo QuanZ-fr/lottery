@@ -1,18 +1,21 @@
 package com.lottery.interfaces.web.admin;
 
 import com.lottery.domain.activity.ActivityState;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
-/** An activity as shown to back-office users. {@code remainingStock} can lag a few seconds behind Redis. */
+/**
+ * An activity as shown to back-office users. Ids are strings (JavaScript cannot hold every 64-bit id as a
+ * number) and times are UTC with their offset. {@code remainingStock} is refreshed about every minute.
+ */
 public record ActivityResponse(
-        long activityId,
+        String activityId,
         String name,
         String description,
-        LocalDateTime beginTime,
-        LocalDateTime endTime,
+        OffsetDateTime beginTime,
+        OffsetDateTime endTime,
         int stock,
         int remainingStock,
         int participationsPerUser,
-        long strategyId,
+        String strategyId,
         ActivityState state,
         String creator) {}

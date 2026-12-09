@@ -28,11 +28,6 @@ class ActivityTest {
     }
 
     @Test
-    void refusesWhenSoldOut() {
-        assertRefused(Activities.withStock(0), NOW, 1, ErrorCode.SOLD_OUT);
-    }
-
-    @Test
     void refusesAUserWithoutParticipationsLeft() {
         assertRefused(Activities.running(), NOW, 0, ErrorCode.NO_PARTICIPATION_LEFT);
     }

@@ -23,6 +23,7 @@ import com.lottery.domain.activity.Participation;
 import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardDelivery;
 import com.lottery.domain.award.AwardType;
+import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.InvoiceState;
 import com.lottery.domain.award.PrizeFulfillment;
 import com.lottery.domain.award.WinningOrder;
@@ -31,6 +32,7 @@ import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import com.lottery.domain.strategy.DrawReservation;
 import com.lottery.domain.strategy.DrawReservationRepository.Outcome;
+import com.lottery.domain.strategy.GrantType;
 import com.lottery.domain.strategy.PrizeDraw;
 import com.lottery.domain.strategy.Strategy;
 import com.lottery.domain.strategy.StrategyMode;
@@ -87,7 +89,8 @@ class DrawReliabilityTest {
     private static final long STRATEGY = 10L;
     private static final long ACTIVITY = 20L;
     private static final String AWARD = "coupon";
-    private static final Strategy STRATEGY_CONFIG = new Strategy(STRATEGY, "", StrategyMode.SINGLE, 1, null, List.of());
+    private static final Strategy STRATEGY_CONFIG =
+            new Strategy(STRATEGY, "", StrategyMode.SINGLE, GrantType.IMMEDIATE, null, List.of());
     private static final Award COUPON = new Award(AWARD, AwardType.COUPON, "Coupon", "5 EUR");
 
     private EmbeddedDatabase mainDatabase;
@@ -111,9 +114,10 @@ class DrawReliabilityTest {
                 + "award_surplus_count INT, PRIMARY KEY (strategy_id, award_id))");
         mainDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, AWARD, 2);
 
-        userDb.execute("CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
-                + "take_id BIGINT, activity_id BIGINT, activity_name VARCHAR(64), take_date TIMESTAMP, take_count INT, "
-                + "strategy_id BIGINT, state INT, uuid VARCHAR(128) UNIQUE, update_time TIMESTAMP)");
+        userDb.execute(
+                "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
+                        + "take_id BIGINT, activity_id BIGINT, activity_name VARCHAR(64), take_date TIMESTAMP, take_count INT, "
+                        + "strategy_id BIGINT, state INT, uuid VARCHAR(128) UNIQUE, request_key VARCHAR(64), update_time TIMESTAMP, UNIQUE (user_id, request_key))");
         userDb.execute(
                 "CREATE TABLE user_take_activity_count (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
                         + "activity_id BIGINT, total_count INT, left_count INT, update_time TIMESTAMP, UNIQUE (user_id, activity_id))");
@@ -186,7 +190,7 @@ class DrawReliabilityTest {
     @Test
     void drawRestoresStockAndPublishesNothingWhenTheShardRejectsTheOrder() {
         ActivityParticipation participation = mock(ActivityParticipation.class);
-        when(participation.join(USER, ACTIVITY)).thenReturn(new Participation.Resumed(7L, STRATEGY));
+        when(participation.join(USER, ACTIVITY, null)).thenReturn(new Participation.Resumed(7L, STRATEGY));
         PrizeDraw prizeDraw = mock(PrizeDraw.class);
         when(prizeDraw.selectAward(STRATEGY)).thenReturn(Optional.of(AWARD));
         when(prizeDraw.strategy(STRATEGY)).thenReturn(STRATEGY_CONFIG);
@@ -206,7 +210,7 @@ class DrawReliabilityTest {
                 new LotteryMetrics(new SimpleMeterRegistry()));
 
         // No participation row in the shard, so recording the order fails in the real shard transaction.
-        assertThatThrownBy(() -> service.draw(USER, ACTIVITY))
+        assertThatThrownBy(() -> service.draw(USER, ACTIVITY, null))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.CONCURRENT_REQUEST));
         assertThat(stock()).isEqualTo(2);
@@ -221,7 +225,7 @@ class DrawReliabilityTest {
                 .isEqualTo(Outcome.RELEASED);
         assertThat(stock()).isEqualTo(2);
         assertThat(reservations.settle(reserved.id(), locked -> fail("A released reservation must not save an order")))
-                .isEqualTo(Outcome.RELEASED);
+                .isEqualTo(Outcome.EXPIRED);
         assertThat(stock()).isEqualTo(2);
     }
 
@@ -261,11 +265,11 @@ class DrawReliabilityTest {
 
     @Test
     void sameParticipationNumberCannotBeRecordedTwice() {
-        NewTake take = new NewTake(7L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now());
+        NewTake take = new NewTake(7L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now(), null);
         participations.record(take);
 
         assertThatThrownBy(() -> participations.record(
-                        new NewTake(8L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now())))
+                        new NewTake(8L, USER, ACTIVITY, "Draw", STRATEGY, 1, 3, LocalDateTime.now(), null)))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.CONCURRENT_REQUEST));
         assertThat(participations.participationsLeft(USER, ACTIVITY)).hasValue(2);
@@ -336,6 +340,24 @@ class DrawReliabilityTest {
         assertThat(userDb.queryForObject("SELECT mq_state FROM user_strategy_export_000", Integer.class))
                 .isEqualTo(1);
         assertThat(orders.pendingInvoices()).isEmpty();
+    }
+
+    @Test
+    void staleUndeliveredInvoiceIsClaimedOnceWhileDeliveredOrdersAreSkipped() {
+        insertTake(7);
+        insertTake(8);
+        assertThat(recordOrder(7, 100)).isTrue();
+        assertThat(recordOrder(8, 101)).isTrue();
+        userDb.update("""
+                UPDATE user_strategy_export_000
+                SET mq_state = 1, update_time = TIMESTAMPADD(MINUTE, -31, CURRENT_TIMESTAMP)
+                """);
+        userDb.update("UPDATE user_strategy_export_000 SET grant_state = 1 WHERE order_id = 101");
+
+        assertThat(orders.claimUndeliveredInvoices())
+                .extracting(Invoice::orderId)
+                .containsExactly(100L);
+        assertThat(orders.claimUndeliveredInvoices()).isEmpty();
     }
 
     private static EmbeddedDatabase database() {

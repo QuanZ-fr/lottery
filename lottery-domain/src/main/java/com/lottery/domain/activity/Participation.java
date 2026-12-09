@@ -12,4 +12,7 @@ public sealed interface Participation {
 
     /** An earlier participation whose draw did not finish, for example after a crash; it is drawn again. */
     record Resumed(long takeId, long strategyId) implements Participation {}
+
+    /** A participation already drawn by an earlier request with the same idempotency key: no new draw. */
+    record Completed(long takeId, long strategyId) implements Participation {}
 }

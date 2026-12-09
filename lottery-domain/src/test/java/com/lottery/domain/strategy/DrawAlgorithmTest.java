@@ -75,7 +75,7 @@ class DrawAlgorithmTest {
                 1L,
                 "",
                 mode,
-                1,
+                GrantType.IMMEDIATE,
                 null,
                 List.of(
                         new StrategyAward("a", "A", 10, 10, new BigDecimal(rateA)),

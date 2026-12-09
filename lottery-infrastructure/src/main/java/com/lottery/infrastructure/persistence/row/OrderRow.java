@@ -1,5 +1,6 @@
 package com.lottery.infrastructure.persistence.row;
 
+import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardType;
 import com.lottery.domain.award.Invoice;
 
@@ -15,6 +16,10 @@ public record OrderRow(
 
     public boolean delivered() {
         return grantState != null && grantState == 1;
+    }
+
+    public Award toAward() {
+        return new Award(awardId, AwardType.fromCode(awardType), awardName, awardContent);
     }
 
     public Invoice toInvoice() {

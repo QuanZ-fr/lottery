@@ -61,7 +61,7 @@ class DrawControllerTest {
 
     @Test
     void drawsForTheTokenSubjectAndReturnsThePrize() throws Exception {
-        when(draws.draw("alice", 100001L))
+        when(draws.draw("alice", 100001L, null))
                 .thenReturn(new DrawOutcome.Won(100001L, new Award("3", AwardType.COUPON, "Tablet", "Code")));
 
         mvc.perform(post("/api/v1/activities/100001/draws").header("Authorization", TestTokens.user("alice")))
@@ -73,7 +73,7 @@ class DrawControllerTest {
 
     @Test
     void losingIsANormalOutcome() throws Exception {
-        when(draws.draw("alice", 100001L)).thenReturn(new DrawOutcome.Lost(100001L));
+        when(draws.draw("alice", 100001L, null)).thenReturn(new DrawOutcome.Lost(100001L));
 
         mvc.perform(post("/api/v1/activities/100001/draws").header("Authorization", TestTokens.user("alice")))
                 .andExpect(status().isOk())
@@ -83,14 +83,15 @@ class DrawControllerTest {
 
     @Test
     void businessErrorsBecomeProblemDetails() throws Exception {
-        when(draws.draw(anyString(), anyLong())).thenThrow(new LotteryException(ErrorCode.SOLD_OUT, "Sold out"));
+        when(draws.draw(anyString(), anyLong(), org.mockito.ArgumentMatchers.isNull()))
+                .thenThrow(new LotteryException(ErrorCode.SOLD_OUT, "Sold out"));
         mvc.perform(post("/api/v1/activities/1/draws").header("Authorization", TestTokens.user("alice")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SOLD_OUT"));
 
         doThrow(new LotteryException(ErrorCode.ACTIVITY_NOT_RUNNING, "Closed"))
                 .when(draws)
-                .draw(anyString(), anyLong());
+                .draw(anyString(), anyLong(), org.mockito.ArgumentMatchers.isNull());
         mvc.perform(post("/api/v1/activities/1/draws").header("Authorization", TestTokens.user("alice")))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("ACTIVITY_NOT_RUNNING"));
@@ -110,14 +111,14 @@ class DrawControllerTest {
 
     @Test
     void profileDrawPassesTheProfile() throws Exception {
-        when(draws.drawForProfile("alice", 7L, Map.of("age", "30"))).thenReturn(new DrawOutcome.Lost(100002L));
+        when(draws.drawForProfile("alice", 7L, Map.of("age", "30"), null)).thenReturn(new DrawOutcome.Lost(100002L));
 
         mvc.perform(post("/api/v1/draws/profile")
                         .header("Authorization", TestTokens.user("alice"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":7,\"profile\":{\"age\":\"30\"}}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.activityId").value(100002));
+                .andExpect(jsonPath("$.activityId").value("100002"));
     }
 
     @Test

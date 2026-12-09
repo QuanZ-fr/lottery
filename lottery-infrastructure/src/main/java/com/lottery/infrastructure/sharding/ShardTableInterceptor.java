@@ -2,6 +2,7 @@ package com.lottery.infrastructure.sharding;
 
 import java.sql.Connection;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,16 +25,15 @@ import org.apache.ibatis.reflection.SystemMetaObject;
                 args = {Connection.class, Integer.class}))
 public class ShardTableInterceptor implements Interceptor {
 
-    private static final Pattern TABLE = Pattern.compile("(from|into|update)\\s+(\\w+)", Pattern.CASE_INSENSITIVE);
-
-    private final Map<String, Boolean> shardedMappers = new ConcurrentHashMap<>();
+    private final Map<String, Optional<Pattern>> shardedTables = new ConcurrentHashMap<>();
 
     @Override
     public Object intercept(Invocation invocation) throws Throwable {
         MetaObject handler = SystemMetaObject.forObject(invocation.getTarget());
         MappedStatement statement = (MappedStatement) handler.getValue("delegate.mappedStatement");
         String mapper = statement.getId().substring(0, statement.getId().lastIndexOf('.'));
-        if (!shardedMappers.computeIfAbsent(mapper, ShardTableInterceptor::isSharded)) {
+        Optional<Pattern> table = shardedTables.computeIfAbsent(mapper, ShardTableInterceptor::tableReference);
+        if (table.isEmpty()) {
             return invocation.proceed();
         }
         ShardLocation location = ShardContext.current();
@@ -41,16 +41,21 @@ public class ShardTableInterceptor implements Interceptor {
             throw new IllegalStateException("No shard route set for " + statement.getId());
         }
         String sql = (String) handler.getValue("delegate.boundSql.sql");
-        Matcher matcher = TABLE.matcher(sql);
-        handler.setValue("delegate.boundSql.sql", matcher.replaceAll("$1 $2_" + location.tableSuffix()));
+        Matcher matcher = table.get().matcher(sql);
+        handler.setValue("delegate.boundSql.sql", matcher.replaceAll("$1_" + location.tableSuffix()));
         return invocation.proceed();
     }
 
-    private static boolean isSharded(String mapperClass) {
+    private static Optional<Pattern> tableReference(String mapperClass) {
         try {
-            return Class.forName(mapperClass).isAnnotationPresent(ShardedTable.class);
+            ShardedTable table = Class.forName(mapperClass).getAnnotation(ShardedTable.class);
+            if (table == null) {
+                return Optional.empty();
+            }
+            return Optional.of(Pattern.compile(
+                    "(\\b(?:from|into|update)\\s+" + Pattern.quote(table.value()) + ")\\b", Pattern.CASE_INSENSITIVE));
         } catch (ClassNotFoundException e) {
-            return false;
+            return Optional.empty();
         }
     }
 }

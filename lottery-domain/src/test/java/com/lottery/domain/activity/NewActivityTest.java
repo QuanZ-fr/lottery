@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardType;
 import com.lottery.domain.shared.LotteryException;
+import com.lottery.domain.strategy.GrantType;
 import com.lottery.domain.strategy.Strategy;
 import com.lottery.domain.strategy.StrategyAward;
 import com.lottery.domain.strategy.StrategyMode;
@@ -30,7 +31,7 @@ class NewActivityTest {
                 10L,
                 "",
                 StrategyMode.SINGLE,
-                1,
+                GrantType.IMMEDIATE,
                 null,
                 List.of(
                         new StrategyAward("a", "Coupon", 1, 1, new BigDecimal("0.6")),
@@ -58,7 +59,7 @@ class NewActivityTest {
                 10L,
                 "",
                 StrategyMode.SINGLE,
-                1,
+                GrantType.IMMEDIATE,
                 null,
                 List.of(new StrategyAward(awardId, "Coupon", 5, 5, new BigDecimal(rate))));
     }

@@ -4,9 +4,22 @@
 
     <select id="findUnfinished" resultType="com.lottery.infrastructure.persistence.row.TakeRow">
         SELECT take_id, strategy_id FROM user_take_activity
-        WHERE user_id = #{userId} AND activity_id = #{activityId} AND state = 0
+        WHERE user_id = #{userId} AND activity_id = #{activityId} AND state = 0 AND request_key IS NULL
         ORDER BY id DESC
         LIMIT 1
+    </select>
+
+    <select id="findByRequestKey" resultType="com.lottery.infrastructure.persistence.row.RecordedTakeRow">
+        SELECT take_id, activity_id, strategy_id, state FROM user_take_activity
+        WHERE user_id = #{userId} AND request_key = #{requestKey}
+    </select>
+
+    <select id="takeState" resultType="java.lang.Integer" useCache="false">
+        SELECT state FROM user_take_activity WHERE user_id = #{userId} AND take_id = #{takeId}
+    </select>
+
+    <select id="countTakes" resultType="long" useCache="false">
+        SELECT COUNT(*) FROM user_take_activity WHERE activity_id = #{activityId}
     </select>
 
     <select id="participationsLeft" resultType="java.lang.Integer">
@@ -25,9 +38,10 @@
 
     <insert id="insertTake">
         INSERT INTO user_take_activity
-            (user_id, take_id, activity_id, activity_name, take_date, take_count, strategy_id, state, uuid)
+            (user_id, take_id, activity_id, activity_name, take_date, take_count, strategy_id, state, uuid,
+             request_key)
         VALUES (#{take.userId}, #{take.takeId}, #{take.activityId}, #{take.activityName}, #{take.takenAt},
-                #{take.sequence}, #{take.strategyId}, 0, #{uuid})
+                #{take.sequence}, #{take.strategyId}, 0, #{uuid}, #{take.requestKey,jdbcType=VARCHAR})
     </insert>
 
     <update id="markDrawn">

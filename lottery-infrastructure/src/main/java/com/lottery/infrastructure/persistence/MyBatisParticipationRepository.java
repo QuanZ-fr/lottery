@@ -3,9 +3,12 @@ package com.lottery.infrastructure.persistence;
 import com.lottery.domain.activity.NewTake;
 import com.lottery.domain.activity.Participation;
 import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.activity.RecordedTake;
+import com.lottery.domain.activity.TakeState;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
+import com.lottery.infrastructure.persistence.row.RecordedTakeRow;
 import com.lottery.infrastructure.sharding.ShardTransactions;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -27,6 +30,27 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
     public Optional<Participation.Resumed> findUnfinished(String userId, long activityId) {
         return Optional.ofNullable(shards.forUser(userId, status -> participations.findUnfinished(userId, activityId)))
                 .map(take -> new Participation.Resumed(take.takeId(), take.strategyId()));
+    }
+
+    @Override
+    public Optional<RecordedTake> findByRequestKey(String userId, String requestKey) {
+        return Optional.ofNullable(
+                        shards.forUser(userId, status -> participations.findByRequestKey(userId, requestKey)))
+                .map(RecordedTakeRow::toRecordedTake);
+    }
+
+    @Override
+    public Optional<TakeState> takeState(String userId, long takeId) {
+        return Optional.ofNullable(shards.forUser(userId, status -> participations.takeState(userId, takeId)))
+                .map(RecordedTakeRow.ParticipationStates::of);
+    }
+
+    @Override
+    public long countTakes(long activityId) {
+        return shards.router()
+                .databases()
+                .mapToLong(database -> shards.in(database, status -> participations.countTakes(activityId)))
+                .sum();
     }
 
     @Override

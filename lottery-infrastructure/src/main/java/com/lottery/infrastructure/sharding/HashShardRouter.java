@@ -32,6 +32,11 @@ public final class HashShardRouter {
         return new ShardLocation(slot / tableCount + 1, slot % tableCount);
     }
 
+    /** One location per user database, for queries on tables that are not split inside a database. */
+    public Stream<ShardLocation> databases() {
+        return IntStream.rangeClosed(1, databaseCount).mapToObj(database -> new ShardLocation(database, 0));
+    }
+
     /** Every database and table, for jobs that scan all users. */
     public Stream<ShardLocation> all() {
         return IntStream.rangeClosed(1, databaseCount).boxed().flatMap(database -> IntStream.range(0, tableCount)

@@ -1,5 +1,6 @@
 package com.lottery.domain.activity;
 
+import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.IdGenerator;
 import com.lottery.domain.shared.LotteryException;
@@ -10,6 +11,8 @@ import java.util.OptionalInt;
 
 /** Lets a user take part in an activity, which gives one draw. */
 public final class ActivityParticipation {
+
+    static final int MAX_REQUEST_KEY_LENGTH = 64;
 
     private final ActivityRepository activities;
     private final ParticipationRepository participations;
@@ -31,14 +34,23 @@ public final class ActivityParticipation {
     }
 
     /**
-     * Resumes the user's unfinished participation if there is one, otherwise takes a new one.
+     * Returns the participation to draw: the one an earlier request with the same {@code requestKey} took, the
+     * user's unfinished unkeyed draw if no key was supplied, or a new one.
      *
-     * @throws LotteryException when the activity does not accept the user now
+     * @param requestKey the client's idempotency key, or {@code null}
+     * @throws LotteryException when the activity does not accept the user now, or the key was used elsewhere
      */
-    public Participation join(String userId, long activityId) {
-        Optional<Participation.Resumed> unfinished = participations.findUnfinished(userId, activityId);
-        if (unfinished.isPresent()) {
-            return unfinished.get();
+    public Participation join(String userId, long activityId, String requestKey) {
+        if (requestKey != null) {
+            Optional<Participation> earlier = byRequestKey(userId, activityId, requestKey);
+            if (earlier.isPresent()) {
+                return earlier.get();
+            }
+        } else {
+            Optional<Participation.Resumed> unfinished = participations.findUnfinished(userId, activityId);
+            if (unfinished.isPresent()) {
+                return unfinished.get();
+            }
         }
 
         Activity activity = activities
@@ -48,25 +60,58 @@ public final class ActivityParticipation {
         LocalDateTime now = LocalDateTime.now(clock);
         activity.checkOpenForDraw(now, left.orElse(activity.takeCount()));
 
-        int remainingStock = stock.take(activity)
+        TakeRef take = new TakeRef(userId, ids.nextId());
+        int remainingStock = stock.take(activity, take)
                 .orElseThrow(() -> new LotteryException(ErrorCode.SOLD_OUT, "Activity " + activityId + " is sold out"));
-        long takeId = ids.nextId();
         int sequence = left.isPresent() ? activity.takeCount() - left.getAsInt() + 1 : 1;
         try {
             participations.record(new NewTake(
-                    takeId,
+                    take.takeId(),
                     userId,
                     activityId,
                     activity.name(),
                     activity.strategyId(),
                     sequence,
                     activity.takeCount(),
-                    now));
-        } catch (RuntimeException failure) {
-            // The unit was taken in Redis but no participation uses it: give it back, or it is lost for good.
-            stock.giveBack(activityId);
+                    now,
+                    requestKey));
+        } catch (LotteryException failure) {
+            if (failure.code() == ErrorCode.CONCURRENT_REQUEST) {
+                try {
+                    stock.giveBack(activityId, take);
+                } catch (RuntimeException stockFailure) {
+                    // Reconciliation can retry releasing this unit.
+                    failure.addSuppressed(stockFailure);
+                }
+                if (requestKey != null) {
+                    Optional<Participation> earlier = byRequestKey(userId, activityId, requestKey);
+                    if (earlier.isPresent()) {
+                        return earlier.get();
+                    }
+                }
+            }
             throw failure;
         }
-        return new Participation.Started(takeId, activity.strategyId(), remainingStock);
+        // Unexpected database failures can leave the commit outcome unknown. The stock job checks the shard.
+        stock.confirm(activityId, take);
+        return new Participation.Started(take.takeId(), activity.strategyId(), remainingStock);
+    }
+
+    private Optional<Participation> byRequestKey(String userId, long activityId, String requestKey) {
+        if (requestKey.isBlank() || requestKey.length() > MAX_REQUEST_KEY_LENGTH) {
+            throw new LotteryException(
+                    ErrorCode.INVALID_REQUEST,
+                    "Idempotency key must have 1 to " + MAX_REQUEST_KEY_LENGTH + " characters");
+        }
+        return participations.findByRequestKey(userId, requestKey).map(take -> {
+            if (take.activityId() != activityId) {
+                throw new LotteryException(
+                        ErrorCode.IDEMPOTENCY_KEY_REUSED,
+                        "This idempotency key was used for activity " + take.activityId());
+            }
+            return take.state() == TakeState.DRAWN
+                    ? new Participation.Completed(take.takeId(), take.strategyId())
+                    : new Participation.Resumed(take.takeId(), take.strategyId());
+        });
     }
 }

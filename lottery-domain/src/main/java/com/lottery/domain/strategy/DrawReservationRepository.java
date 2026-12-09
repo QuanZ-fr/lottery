@@ -17,8 +17,13 @@ public interface DrawReservationRepository {
         RECORDED,
         /** The order had been recorded earlier; the reservation is confirmed. */
         CONFIRMED,
-        /** No order exists; the stock was given back and the reservation deleted. */
-        RELEASED
+        /** The shard refused the order; the stock was given back and the reservation deleted. */
+        RELEASED,
+        /**
+         * The reservation no longer exists: it expired and the recovery job released it, or another request for
+         * the same participation released it. The participation may still be undrawn.
+         */
+        EXPIRED
     }
 
     /**
@@ -33,8 +38,11 @@ public interface DrawReservationRepository {
      */
     Outcome settle(long reservationId, Function<DrawReservation, Outcome> recordResult);
 
-    /** Pending reservations older than five minutes, left by a crash between the two writes. */
-    List<Long> expiredReservationIds();
+    /**
+     * Pending reservations older than five minutes, left by a crash between the two writes, with an id above
+     * {@code afterId}, in id order.
+     */
+    List<Long> expiredReservationIds(long afterId, int limit);
 
     /** Like {@link #settle} but only for a reservation that is still expired once locked. */
     Outcome releaseIfExpired(long reservationId, Function<DrawReservation, Outcome> checkResult);

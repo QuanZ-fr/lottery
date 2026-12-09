@@ -13,8 +13,11 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>{@code lottery_draws_total{outcome=won|lost|rejected, reason}} and {@code lottery_draw_seconds}
- *   <li>{@code lottery_prizes_delivered_total{type}}
- *   <li>{@code lottery_invoices_republished_total}
+ *   <li>{@code lottery_prizes_delivered_total{type}}: deliveries confirmed by a committed transaction
+ *   <li>{@code lottery_invoices_sent_total{result=published|failed}}: Kafka acknowledgements of invoice sends
+ *   <li>{@code lottery_invoices_retried_total{reason=unpublished|undelivered}}: sends started by the retry job
+ *   <li>{@code lottery_stock_units_settled_total{result=confirmed|given_back}}: units found in flight by
+ *       reconciliation
  * </ul>
  */
 @Component
@@ -57,7 +60,17 @@ public class LotteryMetrics {
         registry.counter("lottery.prizes.delivered", "type", type.name()).increment();
     }
 
-    public void invoicesRepublished(int count) {
-        registry.counter("lottery.invoices.republished").increment(count);
+    public void invoiceSent(boolean published) {
+        registry.counter("lottery.invoices.sent", "result", published ? "published" : "failed")
+                .increment();
+    }
+
+    public void invoicesRetried(String reason, int count) {
+        registry.counter("lottery.invoices.retried", "reason", reason).increment(count);
+    }
+
+    public void stockUnitsSettled(int confirmed, int givenBack) {
+        registry.counter("lottery.stock.units.settled", "result", "confirmed").increment(confirmed);
+        registry.counter("lottery.stock.units.settled", "result", "given_back").increment(givenBack);
     }
 }

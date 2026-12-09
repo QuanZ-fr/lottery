@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
  *
  * @param sequence 1 for the user's first participation in the activity, then 2, 3...
  * @param allowed participations allowed per user in the activity
+ * @param requestKey idempotency key of the request, or {@code null}
  */
 public record NewTake(
         long takeId,
@@ -16,7 +17,8 @@ public record NewTake(
         long strategyId,
         int sequence,
         int allowed,
-        LocalDateTime takenAt) {
+        LocalDateTime takenAt,
+        String requestKey) {
 
     public boolean first() {
         return sequence == 1;

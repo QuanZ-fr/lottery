@@ -11,7 +11,18 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Republishes invoices whose Kafka send failed or never happened (outbox retry), from every shard. */
+/**
+ * Sends invoices again from the orders, which are the source of truth, in every shard:
+ *
+ * <ul>
+ *   <li>never published, or the Kafka send failed (outbox retry);
+ *   <li>published over 30 minutes ago but still not delivered: the consumer gave up after its retries and sent
+ *       the message to the dead-letter topic (provider down), or the message was lost. Delivery is idempotent,
+ *       so sending again is safe; dead-letter messages never need to be replayed by hand.
+ * </ul>
+ *
+ * <p>The counts are of sends started; the Kafka results are counted by {@link LotteryEventPublisher}.
+ */
 @Component
 public class InvoiceRetryJob {
 
@@ -29,12 +40,17 @@ public class InvoiceRetryJob {
 
     @Scheduled(fixedDelayString = "${lottery.jobs.invoice-retry-delay:PT1M}")
     @SchedulerLock(name = "invoiceRetry", lockAtMostFor = "PT10M")
-    public void republishPendingInvoices() {
-        List<Invoice> pending = orders.pendingInvoices();
-        pending.forEach(events::publishInvoice);
-        if (!pending.isEmpty()) {
-            metrics.invoicesRepublished(pending.size());
-            log.info("Republished {} pending invoices", pending.size());
+    public void resendInvoices() {
+        resend("unpublished", orders.pendingInvoices());
+        resend("undelivered", orders.claimUndeliveredInvoices());
+    }
+
+    private void resend(String reason, List<Invoice> invoices) {
+        if (invoices.isEmpty()) {
+            return;
         }
+        invoices.forEach(events::publishInvoice);
+        metrics.invoicesRetried(reason, invoices.size());
+        log.info("Sending {} {} invoices again", invoices.size(), reason);
     }
 }

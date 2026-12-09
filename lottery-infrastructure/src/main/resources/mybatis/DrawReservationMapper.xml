@@ -47,6 +47,7 @@
     <delete id="delete">DELETE FROM draw_reservation WHERE id = #{id}</delete>
 
     <select id="expiredIds" resultType="long">
-        SELECT id FROM draw_reservation WHERE <include refid="expired"/> ORDER BY created_at, id LIMIT 100
+        SELECT id FROM draw_reservation WHERE id &gt; #{afterId} AND <include refid="expired"/>
+        ORDER BY id LIMIT #{limit}
     </select>
 </mapper>
