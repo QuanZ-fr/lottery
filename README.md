@@ -2,8 +2,8 @@
 
 A backend for marketing prize draws: marketing staff create activities with a prize stock and a probability
 table, an administrator reviews them, users take part and draw, and won prizes are delivered through an
-external provider. Built to stay correct under concurrent traffic and partial failures: no overselling, no
-lost or double deliveries.
+external provider. Draws use durable prize reservations, a Redis activity counter with reconciliation, and
+retryable prize delivery.
 
 **Stack:** Java 21 · Spring Boot 4 · MyBatis · MySQL 8 (sharded) · Redis · Apache Kafka · Flyway · Caffeine ·
 Spring Security (OAuth2 resource server, Keycloak) · Micrometer + OpenTelemetry · ShedLock · Testcontainers ·
@@ -20,20 +20,22 @@ Docker
 
 ```
  client ──JWT──▶ REST API ──▶ DrawService
-                    │            │ 1. take part      Redis Lua stock counter + participation row (user shard)
+                    │            │ 1. take part      Redis pending stock unit + idempotency key (user shard)
               rate limit         │ 2. reserve prize  main DB: reservation row + prize stock, one transaction
                (Redis)           │ 3. record order   user shard: winning order + "pending delivery" flag
                                  ▼
                          Kafka lottery.invoices ──▶ InvoiceListener ──▶ HTTP prize provider (Idempotency-Key)
                                  ▲                                     │ failure: retry 1s/2s/4s, then .DLT topic
-              InvoiceRetryJob (outbox scan) ◀── orders never sent
+              InvoiceRetryJob ◀── orders never sent or still undelivered
 ```
 
 ### Key design points
 
-- **No overselling, no leaked stock.** Activity stock is a Redis counter changed by a Lua script (check and
-  increment in one atomic step, initialised from MySQL). If recording the participation fails afterwards, the
-  unit is given back. Prize stock is decremented in MySQL inside the same transaction as the draw reservation.
+- **Activity stock.** Redis atomically reserves a unit while the user shard writes the participation. A scheduled
+  job settles stale units and refreshes the database display. If the Redis counter is lost, it is rebuilt from
+  participation records across the shards.
+- **Idempotent draws.** Send a unique `Idempotency-Key` for each intended draw. A retry of a recorded draw
+  resumes it or returns its existing result.
 - **Sharding.** Participations and orders are split over 2 user databases × 4 tables, routed by a hash of the
   user id (`HashShardRouter`, `ShardRoutingDataSource`, a MyBatis interceptor that rewrites table names).
   Shard work runs in its own transaction (`ShardTransactions`), never inside a main-database transaction.
@@ -41,7 +43,7 @@ Docker
   decision; the order goes to the user shard in a separate transaction; a recovery job reconciles what a crash
   leaves behind. See [docs/reliability.md](docs/reliability.md).
 - **Reliable delivery (outbox pattern).** The order row doubles as the outbox: it is saved as "pending",
-  published to Kafka, and a scheduled job republishes anything not confirmed.
+  published to Kafka, and a scheduled job retries unpublished invoices and published orders still undelivered.
 - **Idempotent consumers.** The consumer locks the order row, skips orders already delivered, commits the
   Kafka offset only after the work is done, and sends a stable `Idempotency-Key` to the provider.
 - **Probabilities to six decimals.** Rates are `DECIMAL(7,6)`; the draw works in integer millionths with a
@@ -51,7 +53,7 @@ Docker
 
 ## Run locally
 
-Requirements: JDK 21, Docker.
+Requirements: JDK 21, Docker. The local Compose ports are bound to loopback. Redis uses AOF.
 
 ```bash
 docker compose up -d                       # MySQL, Redis, Kafka
@@ -69,7 +71,8 @@ Draw a prize:
 
 ```bash
 TOKEN=$(scripts/dev-token.sh alice)
-curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/v1/activities/100001/draws
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: demo-draw-1" \
+  http://localhost:8081/api/v1/activities/100001/draws
 ```
 
 Create and launch an activity as an administrator:
@@ -86,7 +89,7 @@ done
 To use real identity-provider tokens instead, see [Keycloak](docs/operations.md#keycloak).
 
 - API docs: http://localhost:8081/swagger-ui.html
-- Health and metrics: http://localhost:8081/actuator/health, `/actuator/prometheus`
+- Health and metrics: http://localhost:8082/actuator/health and http://localhost:8082/actuator/prometheus
 - Operations console: see [docs/operations.md](docs/operations.md)
 
 ## API
@@ -94,12 +97,19 @@ To use real identity-provider tokens instead, see [Keycloak](docs/operations.md#
 | Method | Path | Who | Description |
 |---|---|---|---|
 | `POST` | `/api/v1/activities/{activityId}/draws` | user | Take part and draw. `200` with `won: true/false` |
-| `POST` | `/api/v1/draws/profile` | user | The rule tree picks the activity from the user's profile, then draws |
+| `POST` | `/api/v1/draws/profile` | user | The rule tree recommends an activity from the supplied profile. Normal participation rules still apply. |
 | `POST` | `/api/v1/admin/activities` | `lottery-admin` | Create an activity with its awards and strategy (`201`) |
 | `GET` | `/api/v1/admin/activities` | `lottery-admin` | Search by id, name, creator, paged |
 | `GET` | `/api/v1/admin/activities/{id}` | `lottery-admin` | Read one activity |
 | `POST` | `/api/v1/admin/activities/{id}/actions/{action}` | `lottery-admin` | `submit`, `approve`, `reject`, `withdraw`, `start`, `close`, `open` |
 | `GET` | `/ops/api/activities` | operator (HTTP Basic) | Operations console search |
+
+API ID fields in responses are strings so JavaScript can preserve 64-bit values. Activity creation times need
+an explicit offset, for example `2027-01-01T10:00:00Z`. The API returns times in UTC with `Z`.
+
+Use the same `Idempotency-Key` (up to 64 characters) and user on a retry. The key is scoped to the user.
+For direct draws, reusing a key from a different activity is a conflict. For profile draws, an existing key
+reuses the first activity selected for that user.
 
 Errors are RFC 9457 problem details with a stable `code`: `404` for unknown ids, `409` for conflicts
 (`SOLD_OUT`, `CONCURRENT_REQUEST`, `INVALID_STATE_TRANSITION`), `422` for refused requests
@@ -110,8 +120,8 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 
 ## Observability
 
-- **Metrics** (Prometheus): `lottery.draws{outcome,reason}`, `lottery.draw` (latency), `lottery.prizes.delivered{type}`,
-  `lottery.invoices.republished`, plus the Spring, HikariCP, Kafka and JVM metrics.
+- **Metrics** (Prometheus on the management port): `lottery.draws{outcome,reason}`, `lottery.draw` (latency), `lottery.prizes.delivered{type}`,
+  `lottery.invoices.retried` and `lottery.invoices.sent`, plus the Spring, HikariCP, Kafka and JVM metrics.
 - **Traces:** OpenTelemetry; the trace continues from the HTTP request through Kafka to the consumer. Set
   `TRACING_EXPORT_ENABLED=true` and `OTLP_TRACING_ENDPOINT` to send spans to a collector.
 - **Logs:** `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs` gives one JSON object per line with trace and span ids (set
@@ -121,7 +131,7 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 
 ```bash
 ./mvnw verify                  # format check, unit and slice tests, coverage thresholds (no Docker)
-./mvnw verify -Pintegration    # also LotteryApplicationIT: MySQL, Redis and Kafka in Testcontainers
+./mvnw verify -Pintegration    # also real MySQL, Redis (Lua) and Kafka via Testcontainers
 ./mvnw spotless:apply          # format the code (palantir-java-format)
 ```
 
@@ -147,6 +157,7 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 | `LOTTERY_AWARD_PROVIDER_URL` | – | Prize provider endpoint |
 | `LOTTERY_AWARD_SIMULATION_ENABLED` | `false` | Fake deliveries when no provider is set (local only) |
 | `LOTTERY_DEMO_DATA` | `false` | Load the demo activities |
+| `MANAGEMENT_PORT` | `8082` | Health, info and Prometheus listener. Keep it on your internal network. |
 | `LOTTERY_OPS_ENABLED`, `_USERNAME`, `_PASSWORD` | disabled | Operations console |
 | `TRACING_EXPORT_ENABLED`, `OTLP_TRACING_ENDPOINT` | off | Send traces to an OpenTelemetry collector |
 

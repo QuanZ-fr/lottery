@@ -25,7 +25,7 @@ class PrizeDrawTest {
                         1L,
                         "",
                         StrategyMode.OVERALL,
-                        1,
+                        GrantType.IMMEDIATE,
                         null,
                         List.of(
                                 new StrategyAward("a", "A", 0, 0, new BigDecimal("0.5")),

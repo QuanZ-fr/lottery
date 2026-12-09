@@ -23,5 +23,5 @@ public interface DrawReservationMapper {
 
     void delete(long id);
 
-    List<Long> expiredIds();
+    List<Long> expiredIds(@Param("afterId") long afterId, @Param("limit") int limit);
 }

@@ -1,0 +1,106 @@
+package com.lottery.infrastructure.cache;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.lottery.domain.activity.Activity;
+import com.lottery.domain.activity.ActivityState;
+import com.lottery.domain.activity.ActivityStock.TakeRef;
+import com.lottery.domain.activity.ParticipationRepository;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Testcontainers
+class RedisActivityStockIT {
+
+    @Container
+    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4").withExposedPorts(6379);
+
+    private static final long ACTIVITY = 1L;
+    private static final TakeRef FIRST = new TakeRef("account:alice", 7);
+    private static final TakeRef SECOND = new TakeRef("bob", 8);
+    private static final Instant NOW = Instant.parse("2027-01-01T10:00:00Z");
+    private static final LocalDateTime UTC_NOW = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);
+
+    private LettuceConnectionFactory factory;
+    private StringRedisTemplate redis;
+    private ParticipationRepository participations;
+    private RedisActivityStock stock;
+
+    @BeforeEach
+    void connect() {
+        factory = new LettuceConnectionFactory(REDIS.getHost(), REDIS.getMappedPort(6379));
+        factory.afterPropertiesSet();
+        redis = new StringRedisTemplate(factory);
+        redis.delete(List.of(RedisActivityStock.usedKey(ACTIVITY), RedisActivityStock.inFlightKey(ACTIVITY)));
+        participations = mock(ParticipationRepository.class);
+        stock = new RedisActivityStock(redis, participations, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @AfterEach
+    void close() {
+        factory.destroy();
+    }
+
+    @Test
+    void takingOrReturningTheSamePendingUnitTwiceDoesNotChangeTheCountTwice() {
+        Activity activity = activity(1);
+        assertThat(stock.take(activity, FIRST)).hasValue(0);
+        assertThat(stock.take(activity, FIRST)).hasValue(0);
+        assertThat(stock.take(activity, SECOND)).isEmpty();
+        assertThat(stock.inFlightSince(ACTIVITY, NOW.minusMillis(1))).isEmpty();
+        assertThat(stock.inFlightSince(ACTIVITY, NOW)).containsExactly(FIRST);
+
+        stock.giveBack(ACTIVITY, FIRST);
+        stock.giveBack(ACTIVITY, FIRST);
+        assertThat(stock.take(activity, SECOND)).hasValue(0);
+        stock.confirm(ACTIVITY, SECOND);
+        stock.giveBack(ACTIVITY, SECOND);
+
+        assertThat(stock.inFlightSince(ACTIVITY, NOW)).isEmpty();
+        assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
+                .isEqualTo("1");
+    }
+
+    @Test
+    void rebuildUsesTheShardCountAndDiscardsIncompleteMarkersFromTheLostCounter() {
+        Activity activity = activity(3);
+        when(participations.countTakes(ACTIVITY)).thenReturn(1L, 2L);
+        assertThat(stock.take(activity, FIRST)).hasValue(1);
+
+        redis.delete(RedisActivityStock.usedKey(ACTIVITY));
+        assertThat(stock.take(activity, SECOND)).hasValue(0);
+        stock.giveBack(ACTIVITY, FIRST);
+
+        assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
+                .isEqualTo("3");
+        assertThat(stock.inFlightSince(ACTIVITY, NOW)).containsExactly(SECOND);
+    }
+
+    private Activity activity(int totalStock) {
+        return new Activity(
+                ACTIVITY,
+                "Draw",
+                null,
+                UTC_NOW.minusHours(1),
+                UTC_NOW.plusHours(1),
+                totalStock,
+                0,
+                1,
+                10,
+                ActivityState.RUNNING,
+                "ops");
+    }
+}

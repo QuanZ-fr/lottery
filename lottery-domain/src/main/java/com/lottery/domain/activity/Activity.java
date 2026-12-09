@@ -9,7 +9,8 @@ import java.util.Optional;
  * A prize draw campaign. Times are UTC.
  *
  * @param stockCount number of participations the activity allows in total
- * @param stockSurplusCount participations left as last synced to the database (the live counter is in Redis)
+ * @param stockSurplusCount participations left as last reconciled, for display: the live counter in Redis decides
+ *     whether the activity is sold out
  * @param takeCount number of participations allowed per user
  */
 public record Activity(
@@ -25,11 +26,36 @@ public record Activity(
         ActivityState state,
         String creator) {
 
+    /** A new activity in {@link ActivityState#EDITING} with its whole stock available. */
+    public static Activity draft(
+            long activityId,
+            String name,
+            String description,
+            LocalDateTime beginTime,
+            LocalDateTime endTime,
+            int stock,
+            int participationsPerUser,
+            long strategyId,
+            String creator) {
+        return new Activity(
+                activityId,
+                name,
+                description,
+                beginTime,
+                endTime,
+                stock,
+                stock,
+                participationsPerUser,
+                strategyId,
+                ActivityState.EDITING,
+                creator);
+    }
+
     /**
      * Checks that a user with {@code participationsLeft} remaining participations may draw at {@code now}.
      *
-     * @throws LotteryException when the activity is not running, outside its period, sold out or the user has
-     *     no participation left
+     * @throws LotteryException when the activity is not running, outside its period or the user has no
+     *     participation left. Whether stock is left is decided by {@link ActivityStock#take}.
      */
     public void checkOpenForDraw(LocalDateTime now, int participationsLeft) {
         if (state != ActivityState.RUNNING) {
@@ -38,9 +64,6 @@ public record Activity(
         if (now.isBefore(beginTime) || now.isAfter(endTime)) {
             throw new LotteryException(
                     ErrorCode.OUTSIDE_ACTIVITY_PERIOD, "Activity " + activityId + " is outside its period");
-        }
-        if (stockSurplusCount <= 0) {
-            throw new LotteryException(ErrorCode.SOLD_OUT, "Activity " + activityId + " is sold out");
         }
         if (participationsLeft <= 0) {
             throw new LotteryException(

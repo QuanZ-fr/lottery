@@ -17,5 +17,6 @@ USER lottery
 WORKDIR /app
 COPY --from=build /src/lottery-interfaces/target/lottery.jar app.jar
 ENV LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs
-EXPOSE 8081
+# 8081: API; 8082: health probes and metrics, keep it internal.
+EXPOSE 8081 8082
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

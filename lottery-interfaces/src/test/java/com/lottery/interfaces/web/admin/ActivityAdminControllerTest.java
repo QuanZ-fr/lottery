@@ -44,8 +44,8 @@ class ActivityAdminControllerTest {
               "activityId": 200001,
               "name": "Summer draw",
               "description": "Prizes for loyal customers",
-              "beginTime": "2027-06-01T00:00:00",
-              "endTime": "2027-06-30T23:59:59",
+              "beginTime": "2027-06-01T02:00:00+02:00",
+              "endTime": "2027-06-30T23:59:59Z",
               "stock": 1000,
               "participationsPerUser": 3,
               "awards": [
@@ -84,7 +84,9 @@ class ActivityAdminControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", "/api/v1/admin/activities/200001"))
                 .andExpect(jsonPath("$.state").value("EDITING"))
-                .andExpect(jsonPath("$.remainingStock").value(1000));
+                .andExpect(jsonPath("$.remainingStock").value(1000))
+                .andExpect(jsonPath("$.activityId").isString())
+                .andExpect(jsonPath("$.beginTime").value("2027-06-01T00:00:00Z"));
 
         ArgumentCaptor<NewActivity> created = ArgumentCaptor.forClass(NewActivity.class);
         verify(activities).create(created.capture());

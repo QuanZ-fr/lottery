@@ -6,11 +6,12 @@ import static org.assertj.core.api.Assertions.fail;
 import com.lottery.interfaces.web.TestTokens;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,16 +58,21 @@ class LotteryApplicationIT {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("lottery.security.jwt-secret", () -> TestTokens.SECRET);
         registry.add("lottery.award.simulation-enabled", () -> "true");
+        registry.add("management.server.port", () -> "0");
     }
 
     @LocalServerPort
     int port;
 
+    @LocalManagementPort
+    int managementPort;
+
     @Test
     void demoDrawIsRecordedAndThePrizeIsDelivered() {
         String user = "it-user-" + System.nanoTime();
 
-        Map<?, ?> response = draw(user, 100001L);
+        Map<?, ?> response = draw(user, 100001L, "demo-draw");
+        assertThat(draw(user, 100001L, "demo-draw")).isEqualTo(response);
 
         // The demo strategy's rates add up to 100%, so a draw with stock left always wins.
         assertThat(response.get("won")).isEqualTo(true);
@@ -76,7 +82,7 @@ class LotteryApplicationIT {
     @Test
     void activityCreatedThroughTheAdminApiCanBeDrawnOnceStarted() {
         String admin = TestTokens.withRoles("nora", "lottery-admin");
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         String activity = """
                 {
                   "activityId": 300001, "name": "Launch draw",
@@ -112,7 +118,9 @@ class LotteryApplicationIT {
                 .isEqualTo("RUNNING");
 
         String user = "it-launch-" + System.nanoTime();
-        Map<?, ?> response = draw(user, 300001L);
+        Map<?, ?> response = draw(user, 300001L, "launch-draw");
+        assertThat(draw(user, 300001L, "launch-draw")).isEqualTo(response);
+        assertThat(response.get("activityId")).isEqualTo("300001");
         assertThat(response.get("won")).isEqualTo(true);
         assertThat(((Map<?, ?>) response.get("prize")).get("type")).isEqualTo("COUPON");
         awaitDelivered(user);
@@ -125,10 +133,26 @@ class LotteryApplicationIT {
         assertThat(secondDraw).isEqualTo(422);
     }
 
-    private Map<?, ?> draw(String user, long activityId) {
+    @Test
+    void prometheusIsAvailableOnTheSeparateManagementPort() {
+        assertThat(managementPort).isNotEqualTo(port);
+        String exposition = RestClient.create("http://localhost:" + managementPort)
+                .get()
+                .uri("/actuator/prometheus")
+                .retrieve()
+                .body(String.class);
+        assertThat(exposition).contains("jvm_memory_used_bytes");
+        int applicationStatus = client().get()
+                .uri("/actuator/prometheus")
+                .exchange((request, reply) -> reply.getStatusCode().value());
+        assertThat(applicationStatus).isNotEqualTo(200);
+    }
+
+    private Map<?, ?> draw(String user, long activityId, String requestKey) {
         return client().post()
                 .uri("/api/v1/activities/{id}/draws", activityId)
                 .header("Authorization", TestTokens.user(user))
+                .header("Idempotency-Key", requestKey)
                 .retrieve()
                 .body(Map.class);
     }

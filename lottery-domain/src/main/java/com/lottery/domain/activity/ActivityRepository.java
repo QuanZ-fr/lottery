@@ -24,6 +24,9 @@ public interface ActivityRepository {
 
     Page<Activity> search(ActivitySearch search);
 
-    /** Lowers the stored remaining stock to {@code surplus}; never raises it, so replayed updates are harmless. */
+    /** Lowers the displayed remaining stock to {@code surplus}; never raises it, so late events are harmless. */
     void lowerStockSurplus(long activityId, int surplus);
+
+    /** Sets the displayed remaining stock to the value reconciled from the recorded participations. */
+    void storeStockSurplus(long activityId, int surplus);
 }

@@ -2,7 +2,7 @@
 
 A read-only page for operators to search activities by id, exact name and creator, with paging. It reads
 through the same application service and MyBatis mapper as the rest of the service. The stock shown is the
-database value, which can lag behind the Redis counter while the asynchronous sync runs.
+database value, which is refreshed from committed participation counts by the reconciliation job.
 
 ## Enable it
 
@@ -21,6 +21,18 @@ Then open http://localhost:8081/ops/. Serve it behind HTTPS when it is reachable
 `GET /ops/api/activities?page=1&size=20` with optional `activityId`, `activityName` and `creator`; all given
 filters must match. The maximum page size is 100. Activity ids are returned as strings so that the browser
 shows ids above JavaScript's safe integer range exactly.
+
+## Management endpoints
+
+The application API listens on `8081`. Health, info and Prometheus listen on the separate
+`MANAGEMENT_PORT` (default `8082`). In local Compose the host bindings use `127.0.0.1`.
+
+```bash
+curl http://localhost:8082/actuator/health
+curl http://localhost:8082/actuator/prometheus
+```
+
+Keep the management listener reachable by probes and monitoring on the internal network.
 
 ## Keycloak
 
@@ -46,3 +58,10 @@ or a top-level `roles` claim. The password grant of the `lottery-web` client is 
 `withdraw` back to editing, and `open` to reopen a closed activity. Each change is a compare-and-set on the
 state column, so two administrators cannot apply conflicting actions. Approved activities are started at
 their begin time and running ones closed after their end time by the `activityState` job.
+
+Activity creation takes timestamps with offsets. Responses return UTC timestamps with `Z` and use strings
+for 64-bit activity and strategy IDs. The example in [new-activity.json](examples/new-activity.json)
+can be sent directly to the admin API.
+
+The rule-tree draw endpoint recommends an activity from client-supplied profile data. The selected
+activity runs the same eligibility checks as a direct draw.

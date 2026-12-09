@@ -26,4 +26,6 @@ public interface ActivityMapper {
             @Param("limit") int limit);
 
     void lowerStockSurplus(@Param("activityId") long activityId, @Param("surplus") int surplus);
+
+    void storeStockSurplus(@Param("activityId") long activityId, @Param("surplus") int surplus);
 }

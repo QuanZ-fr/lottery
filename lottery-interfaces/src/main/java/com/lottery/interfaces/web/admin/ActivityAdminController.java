@@ -5,19 +5,17 @@ import com.lottery.domain.activity.Activity;
 import com.lottery.domain.activity.ActivityAction;
 import com.lottery.domain.activity.ActivitySearch;
 import com.lottery.domain.activity.ActivityState;
+import com.lottery.domain.shared.ErrorCode;
+import com.lottery.domain.shared.LotteryException;
 import com.lottery.domain.shared.Page;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.util.List;
 import java.util.Locale;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -28,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 /** Back-office API to create activities and move them through review. Needs the {@code lottery-admin} role. */
 @RestController
@@ -63,13 +60,13 @@ public class ActivityAdminController {
     @GetMapping
     @Operation(summary = "Search activities; all given filters must match")
     public PageResponse<ActivityResponse> search(
-            @RequestParam(defaultValue = "1") @Min(1) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
-            @RequestParam(required = false) @Positive Long activityId,
-            @RequestParam(required = false) @Size(max = 64) String name,
-            @RequestParam(required = false) @Size(max = 64) String creator) {
-        Page<Activity> result =
-                activities.search(new ActivitySearch(activityId, blankToNull(name), blankToNull(creator), page, size));
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Long activityId,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String creator) {
+        // ActivitySearch checks the filters, with the same rules as the operations page.
+        Page<Activity> result = activities.search(new ActivitySearch(activityId, name, creator, page, size));
         return new PageResponse<>(
                 result.total(), result.items().stream().map(mapper::toResponse).toList());
     }
@@ -79,10 +76,11 @@ public class ActivityAdminController {
     public StateResponse apply(
             @PathVariable @Positive long activityId, @PathVariable String action, @AuthenticationPrincipal Jwt user) {
         ActivityState state = activities.apply(activityId, parse(action), user.getSubject());
-        return new StateResponse(activityId, state);
+        return new StateResponse(String.valueOf(activityId), state);
     }
 
-    public record StateResponse(long activityId, ActivityState state) {}
+    /** Ids are strings in responses: JavaScript clients cannot hold every 64-bit id as a number. */
+    public record StateResponse(String activityId, ActivityState state) {}
 
     public record PageResponse<T>(long total, List<T> items) {}
 
@@ -90,11 +88,7 @@ public class ActivityAdminController {
         try {
             return ActivityAction.valueOf(action.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown action " + action);
+            throw new LotteryException(ErrorCode.INVALID_REQUEST, "Unknown action " + action);
         }
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
     }
 }

@@ -43,4 +43,27 @@
         ORDER BY update_time, id
         LIMIT 100
     </select>
+
+    <select id="findByTake" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export WHERE user_id = #{userId} AND uuid = #{uuid}
+    </select>
+
+    <!--
+        Published over 30 minutes ago and still not delivered: the consumer sent it to the dead-letter topic, or
+        the message was lost. Resent from the database, which stays the source of truth; markResent pushes the
+        next attempt 30 minutes later.
+    -->
+    <select id="undeliveredInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export
+        WHERE mq_state = 1 AND (grant_state IS NULL OR grant_state &lt;&gt; 1)
+          AND update_time &lt; TIMESTAMPADD(MINUTE, -30, CURRENT_TIMESTAMP)
+        ORDER BY update_time, id
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="markResent">
+        UPDATE user_strategy_export SET update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId}
+    </update>
 </mapper>

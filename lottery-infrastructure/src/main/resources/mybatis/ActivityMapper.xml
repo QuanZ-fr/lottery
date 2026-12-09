@@ -52,4 +52,9 @@
         UPDATE activity SET stock_surplus_count = #{surplus}, update_time = CURRENT_TIMESTAMP(3)
         WHERE activity_id = #{activityId} AND stock_surplus_count &gt; #{surplus}
     </update>
+
+    <update id="storeStockSurplus">
+        UPDATE activity SET stock_surplus_count = #{surplus}, update_time = CURRENT_TIMESTAMP(3)
+        WHERE activity_id = #{activityId} AND stock_surplus_count &lt;&gt; #{surplus}
+    </update>
 </mapper>

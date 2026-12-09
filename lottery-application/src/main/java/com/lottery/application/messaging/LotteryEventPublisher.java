@@ -1,5 +1,6 @@
 package com.lottery.application.messaging;
 
+import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.InvoiceState;
 import com.lottery.domain.award.OrderRepository;
@@ -23,10 +24,14 @@ public class LotteryEventPublisher {
     private final EventSerializer json;
     private final OrderRepository orders;
 
-    public LotteryEventPublisher(KafkaTemplate<String, String> kafka, EventSerializer json, OrderRepository orders) {
+    private final LotteryMetrics metrics;
+
+    public LotteryEventPublisher(
+            KafkaTemplate<String, String> kafka, EventSerializer json, OrderRepository orders, LotteryMetrics metrics) {
         this.kafka = kafka;
         this.json = json;
         this.orders = orders;
+        this.metrics = metrics;
     }
 
     public void publishInvoice(Invoice invoice) {
@@ -35,6 +40,7 @@ public class LotteryEventPublisher {
             kafka.send(Topics.INVOICES, String.valueOf(invoice.orderId()), json.write(invoice))
                     .whenComplete((result, failure) -> {
                         if (failure == null) {
+                            metrics.invoiceSent(true);
                             mark(invoice, InvoiceState.PUBLISHED);
                         } else {
                             failed(invoice, failure);
@@ -45,7 +51,7 @@ public class LotteryEventPublisher {
         }
     }
 
-    /** Best effort: a lost event only delays the stored stock, the Redis counter stays exact. */
+    /** Best effort: the event only refreshes the displayed stock sooner; reconciliation corrects it anyway. */
     public void participationTaken(ParticipationEvent event) {
         try {
             kafka.send(Topics.PARTICIPATIONS, String.valueOf(event.activityId()), json.write(event))
@@ -59,6 +65,7 @@ public class LotteryEventPublisher {
     }
 
     private void failed(Invoice invoice, Throwable failure) {
+        metrics.invoiceSent(false);
         log.warn("Cannot publish invoice of order {}", invoice.orderId(), failure);
         mark(invoice, InvoiceState.FAILED);
     }

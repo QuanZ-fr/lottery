@@ -1,6 +1,7 @@
 package com.lottery.infrastructure.persistence;
 
 import com.lottery.domain.award.Award;
+import com.lottery.domain.strategy.GrantType;
 import com.lottery.domain.strategy.Strategy;
 import com.lottery.domain.strategy.StrategyMode;
 import com.lottery.domain.strategy.StrategyRepository;
@@ -37,7 +38,7 @@ public class MyBatisStrategyRepository implements StrategyRepository {
                 row.strategyId(),
                 row.strategyDesc(),
                 StrategyMode.fromCode(row.strategyMode()),
-                row.grantType(),
+                GrantType.fromCode(row.grantType()),
                 row.grantDate(),
                 strategies.findStrategyAwards(strategyId).stream()
                         .map(StrategyAwardRow::toStrategyAward)

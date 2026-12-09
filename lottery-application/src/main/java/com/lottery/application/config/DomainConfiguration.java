@@ -4,6 +4,7 @@ import com.lottery.domain.activity.ActivityLifecycle;
 import com.lottery.domain.activity.ActivityParticipation;
 import com.lottery.domain.activity.ActivityRepository;
 import com.lottery.domain.activity.ActivityStock;
+import com.lottery.domain.activity.ActivityStockReconciliation;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.award.AwardDelivery;
 import com.lottery.domain.award.PrizeFulfillment;
@@ -16,6 +17,7 @@ import com.lottery.domain.strategy.PrizeDraw;
 import com.lottery.domain.strategy.StrategyRepository;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -52,6 +54,16 @@ public class DomainConfiguration {
             IdGenerator ids,
             Clock clock) {
         return new ActivityParticipation(activities, participations, stock, ids, clock);
+    }
+
+    @Bean
+    ActivityStockReconciliation activityStockReconciliation(
+            ActivityRepository activities,
+            ParticipationRepository participations,
+            ActivityStock stock,
+            Clock clock,
+            @Value("${lottery.stock.stale-after:PT10M}") Duration staleAfter) {
+        return new ActivityStockReconciliation(activities, participations, stock, clock, staleAfter);
     }
 
     @Bean

@@ -22,6 +22,7 @@ import com.lottery.domain.shared.Page;
 import com.lottery.interfaces.ops.ActivityOpsController;
 import com.lottery.interfaces.ops.OpsResources;
 import com.lottery.interfaces.security.SecurityConfiguration;
+import com.lottery.interfaces.web.support.ApiExceptionHandler;
 import jakarta.servlet.Filter;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -165,7 +166,13 @@ class ActivityOpsTest {
 
     @Configuration
     @EnableWebMvc
-    @Import({SecurityConfiguration.class, ActivityOpsController.class, OpsResources.class, ExistingController.class})
+    @Import({
+        SecurityConfiguration.class,
+        ActivityOpsController.class,
+        OpsResources.class,
+        ApiExceptionHandler.class,
+        ExistingController.class
+    })
     static class WebConfiguration {
 
         @Bean

@@ -6,7 +6,10 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
-/** Copies the remaining activity stock from Redis to the database, for the back office and restarts. */
+/**
+ * Refreshes the remaining stock shown in the back office soon after each participation. Display only: the
+ * Redis counter decides whether stock is left, and {@code ActivityStockJob} recomputes the exact value.
+ */
 @Component
 public class ParticipationListener {
 

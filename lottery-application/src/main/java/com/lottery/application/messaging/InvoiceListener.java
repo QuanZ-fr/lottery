@@ -2,6 +2,7 @@ package com.lottery.application.messaging;
 
 import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.award.AwardDelivery;
+import com.lottery.domain.award.DeliveryResult;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.OrderRepository;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -43,12 +44,15 @@ public class InvoiceListener {
                     || invoice.awardId() == null) {
                 throw new IllegalArgumentException("Invoice without order, user or award");
             }
-            // The prize is read from the order row, not from the message.
-            orders.deliverOnce(invoice.userId(), invoice.orderId(), invoice.awardId(), (type, request) -> {
-                delivery.deliver(type, request);
-                metrics.prizeDelivered(type);
-            });
-            log.info("Prize of order {} delivered", invoice.orderId());
+            // The prize is read from the order row, not from the message. The result is known once committed.
+            DeliveryResult result =
+                    orders.deliverOnce(invoice.userId(), invoice.orderId(), invoice.awardId(), delivery::deliver);
+            if (result.alreadyDelivered()) {
+                log.info("Prize of order {} was already delivered; duplicate message skipped", invoice.orderId());
+            } else {
+                metrics.prizeDelivered(result.awardType());
+                log.info("Prize of order {} delivered", invoice.orderId());
+            }
         }
         ack.acknowledge();
     }

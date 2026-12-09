@@ -34,7 +34,8 @@ import org.springframework.security.web.SecurityFilterChain;
  *   <li>{@code /ops/**}: read-only operations page, HTTP Basic with one configured operator
  *   <li>{@code /api/**}: stateless bearer JWT whose subject is the user id; {@code /api/v1/admin/**} also needs the
  *       {@code lottery-admin} role
- *   <li>everything else: health checks and API docs are public, the rest is denied
+ *   <li>everything else: health checks, metrics and API docs are public, the rest is denied. The actuator
+ *       endpoints are served on the management port ({@code management.server.port}), which must stay internal.
  * </ol>
  */
 @Configuration(proxyBeanMethods = false)
@@ -81,7 +82,12 @@ public class SecurityConfiguration {
     @Order(3)
     SecurityFilterChain defaultChain(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(auth -> auth.requestMatchers(
-                                "/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                                "/actuator/health/**",
+                                "/actuator/info",
+                                "/actuator/prometheus",
+                                "/v3/api-docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html")
                         .permitAll()
                         .anyRequest()
                         .denyAll())

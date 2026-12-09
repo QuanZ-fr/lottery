@@ -69,6 +69,10 @@ lottery:
     invoice-retry-delay: PT1M
   reservation:
     recovery-delay: PT1M
+  stock:
+    reconcile-delay: PT1M
+    # A stock unit taken longer ago than this without a recorded participation was left by a stopped request.
+    stale-after: PT10M
   award:
     provider-url: ${LOTTERY_AWARD_PROVIDER_URL:}
     simulation-enabled: ${LOTTERY_AWARD_SIMULATION_ENABLED:false}
@@ -85,6 +89,9 @@ mybatis:
     arg-name-based-constructor-auto-mapping: true
 
 management:
+  # Health probes and metrics on their own port, reachable only inside the platform (not through the ingress).
+  server:
+    port: ${MANAGEMENT_PORT:8082}
   endpoints:
     web:
       exposure:

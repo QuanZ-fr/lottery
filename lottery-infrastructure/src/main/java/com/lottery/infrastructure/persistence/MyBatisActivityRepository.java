@@ -17,12 +17,16 @@ import com.lottery.infrastructure.persistence.row.StrategyAwardRow;
 import com.lottery.infrastructure.persistence.row.StrategyRow;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class MyBatisActivityRepository implements ActivityRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(MyBatisActivityRepository.class);
 
     private final ActivityMapper activities;
     private final StrategyMapper strategies;
@@ -47,17 +51,20 @@ public class MyBatisActivityRepository implements ActivityRepository {
                     strategy.strategyId(),
                     strategy.description(),
                     strategy.mode().code(),
-                    strategy.grantType(),
+                    strategy.grantType().code(),
                     strategy.grantDate()));
             strategies.insertStrategyAwards(
                     strategy.strategyId(),
                     strategy.awards().stream().map(StrategyAwardRow::of).toList());
             activities.insert(ActivityRow.of(activity.activity()));
         } catch (DuplicateKeyException e) {
+            // The database message names tables and indexes: log it, do not send it to the client.
+            log.info(
+                    "Duplicate id when creating activity {}: {}",
+                    activity.activity().activityId(),
+                    e.getMessage());
             throw new LotteryException(
-                    ErrorCode.DUPLICATE_ACTIVITY,
-                    "Activity, strategy or award id already exists: "
-                            + e.getMostSpecificCause().getMessage());
+                    ErrorCode.DUPLICATE_ACTIVITY, "The activity, strategy or one of the award ids already exists");
         }
     }
 
@@ -89,5 +96,10 @@ public class MyBatisActivityRepository implements ActivityRepository {
     @Override
     public void lowerStockSurplus(long activityId, int surplus) {
         activities.lowerStockSurplus(activityId, surplus);
+    }
+
+    @Override
+    public void storeStockSurplus(long activityId, int surplus) {
+        activities.storeStockSurplus(activityId, surplus);
     }
 }
