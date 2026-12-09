@@ -15,6 +15,21 @@ public interface ParticipationRepository {
     /** State of the participation, or empty if it was never recorded. */
     Optional<TakeState> takeState(String userId, long takeId);
 
+    /**
+     * Records that this take is about to use a unit of the activity's stock, before the stock counter counts it.
+     * If the counter is lost, its rebuild counts the held takes as well as the recorded ones.
+     */
+    void holdStock(String userId, long activityId, long takeId);
+
+    /** Removes the hold of a take that got no stock unit. A hold that recovery already released is kept. */
+    void dropStockHold(String userId, long takeId);
+
+    /**
+     * Recorded participations and unrecorded holds of the activity, across the shards. Each shard is read from
+     * one snapshot, so a take that records its participation meanwhile is counted once.
+     */
+    StockUsage stockUsage(long activityId);
+
     /** Returns true if recorded. Otherwise permanently closes this take before its stock can be returned. */
     boolean settleExpiredStock(String userId, long takeId);
 

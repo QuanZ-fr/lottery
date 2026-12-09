@@ -1,15 +1,18 @@
 package com.lottery.infrastructure.persistence;
 
+import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.NewTake;
 import com.lottery.domain.activity.Participation;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.activity.RecordedTake;
+import com.lottery.domain.activity.StockUsage;
 import com.lottery.domain.activity.TakeState;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
 import com.lottery.infrastructure.persistence.row.RecordedTakeRow;
 import com.lottery.infrastructure.sharding.ShardTransactions;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import org.springframework.dao.DuplicateKeyException;
@@ -56,6 +59,39 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
             participations.markStockTakeReleased(userId, takeId);
             return false;
         });
+    }
+
+    @Override
+    public void holdStock(String userId, long activityId, long takeId) {
+        shards.forUser(userId, status -> {
+            participations.holdStock(userId, activityId, takeId);
+            return null;
+        });
+    }
+
+    @Override
+    public void dropStockHold(String userId, long takeId) {
+        shards.forUser(userId, status -> {
+            participations.dropStockHold(userId, takeId);
+            return null;
+        });
+    }
+
+    @Override
+    public StockUsage stockUsage(long activityId) {
+        List<StockUsage> perShard = shards.router()
+                .databases()
+                .map(database -> shards.inSnapshot(
+                        database,
+                        status -> new StockUsage(
+                                participations.countTakes(activityId),
+                                participations.heldTakes(activityId).stream()
+                                        .map(held -> new TakeRef(held.userId(), held.takeId()))
+                                        .toList())))
+                .toList();
+        return new StockUsage(
+                perShard.stream().mapToLong(StockUsage::recorded).sum(),
+                perShard.stream().flatMap(usage -> usage.held().stream()).toList());
     }
 
     @Override

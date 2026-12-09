@@ -2,13 +2,22 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lottery.infrastructure.persistence.mapper.OrderMapper">
 
-    <sql id="orderColumns">user_id, order_id, award_id, award_type, award_name, award_content, grant_state</sql>
+    <sql id="orderColumns">
+        user_id, order_id, award_id, award_type, award_name, award_content, grant_type, grant_date, grant_state,
+        delivery_resends
+    </sql>
+
+    <!-- Automatic delivery applies: not delivered, not held, and the grant date of a scheduled grant has come. -->
+    <sql id="dueForDelivery">
+        (grant_state IS NULL OR grant_state = 0)
+        AND (grant_type IS NULL OR grant_type &lt;&gt; 2 OR grant_date IS NULL OR grant_date &lt;= #{now})
+    </sql>
 
     <insert id="insert">
         INSERT INTO user_strategy_export
             (user_id, activity_id, order_id, strategy_id, strategy_mode, grant_type, grant_date, grant_state,
              award_id, award_type, award_name, award_content, uuid, mq_state)
-        VALUES (#{userId}, #{activityId}, #{orderId}, #{strategyId}, #{strategyMode}, #{grantType}, #{grantDate}, 0,
+        VALUES (#{userId}, #{activityId}, #{orderId}, #{strategyId}, #{strategyMode}, #{grantType}, #{grantDate}, #{grantState},
                 #{awardId}, #{awardType}, #{awardName}, #{awardContent}, #{uuid}, #{mqState})
     </insert>
 
@@ -35,11 +44,15 @@
         WHERE user_id = #{userId} AND order_id = #{orderId} AND (mq_state IS NULL OR mq_state &lt;&gt; 1)
     </update>
 
-    <!-- Failed for over a minute, or never published within five minutes (the process stopped first). -->
-    <select id="pendingInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow">
+    <!--
+        Failed for over a minute, or never published within five minutes (the process stopped first, or a scheduled
+        grant was not due yet, or an operator released it).
+    -->
+    <select id="pendingInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
         SELECT <include refid="orderColumns"/> FROM user_strategy_export
-        WHERE (mq_state = 2 AND update_time &lt; TIMESTAMPADD(MINUTE, -1, CURRENT_TIMESTAMP))
-           OR ((mq_state = 0 OR mq_state IS NULL) AND create_time &lt; TIMESTAMPADD(MINUTE, -5, CURRENT_TIMESTAMP))
+        WHERE ((mq_state = 2 AND update_time &lt; TIMESTAMPADD(MINUTE, -1, CURRENT_TIMESTAMP))
+           OR ((mq_state = 0 OR mq_state IS NULL) AND create_time &lt; TIMESTAMPADD(MINUTE, -5, CURRENT_TIMESTAMP)))
+          AND <include refid="dueForDelivery"/>
         ORDER BY update_time, id
         LIMIT 100
     </select>
@@ -55,7 +68,7 @@
     -->
     <select id="undeliveredInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
         SELECT <include refid="orderColumns"/> FROM user_strategy_export
-        WHERE mq_state = 1 AND (grant_state IS NULL OR grant_state &lt;&gt; 1)
+        WHERE mq_state = 1 AND <include refid="dueForDelivery"/>
           AND update_time &lt; TIMESTAMPADD(MINUTE, -30, CURRENT_TIMESTAMP)
         ORDER BY update_time, id
         LIMIT 100
@@ -63,7 +76,32 @@
     </select>
 
     <update id="markResent">
-        UPDATE user_strategy_export SET update_time = CURRENT_TIMESTAMP(3)
+        UPDATE user_strategy_export
+        SET update_time = CURRENT_TIMESTAMP(3), delivery_resends = delivery_resends + 1
         WHERE user_id = #{userId} AND order_id = #{orderId}
     </update>
+
+    <update id="hold">
+        UPDATE user_strategy_export SET grant_state = 2, update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId}
+    </update>
+
+    <select id="heldInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export
+        WHERE grant_state = 2
+        ORDER BY update_time, id
+        LIMIT #{limit}
+    </select>
+
+    <!-- Back to automatic delivery: unpublished, with no resend counted yet. -->
+    <update id="releaseHeld">
+        UPDATE user_strategy_export
+        SET grant_state = 0, mq_state = 0, delivery_resends = 0, update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND order_id = #{orderId} AND grant_state = 2
+    </update>
+
+    <select id="findOrder" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+        SELECT <include refid="orderColumns"/> FROM user_strategy_export
+        WHERE user_id = #{userId} AND order_id = #{orderId}
+    </select>
 </mapper>

@@ -1,5 +1,5 @@
 # Build stage: compile and package the Spring Boot jar.
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY pom.xml .
 COPY lottery-domain/pom.xml lottery-domain/
@@ -11,7 +11,7 @@ COPY . .
 RUN mvn -B -q package -DskipTests
 
 # Runtime stage: JRE only, non-root user.
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 RUN useradd --system --uid 1001 lottery
 USER lottery
 WORKDIR /app

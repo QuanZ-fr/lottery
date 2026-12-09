@@ -23,9 +23,12 @@ import com.lottery.domain.activity.Participation;
 import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardDelivery;
 import com.lottery.domain.award.AwardType;
+import com.lottery.domain.award.DeliveryResult;
+import com.lottery.domain.award.GrantState;
 import com.lottery.domain.award.Invoice;
 import com.lottery.domain.award.InvoiceState;
 import com.lottery.domain.award.PrizeFulfillment;
+import com.lottery.domain.award.UndeliveredInvoices;
 import com.lottery.domain.award.WinningOrder;
 import com.lottery.domain.rule.RuleEngine;
 import com.lottery.domain.shared.ErrorCode;
@@ -49,7 +52,9 @@ import com.lottery.infrastructure.sharding.ShardRoutingDataSource;
 import com.lottery.infrastructure.sharding.ShardTableInterceptor;
 import com.lottery.infrastructure.sharding.ShardTransactions;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -114,7 +119,9 @@ class DrawReliabilityTest {
                 + "award_surplus_count INT, PRIMARY KEY (strategy_id, award_id))");
         mainDb.update("INSERT INTO strategy_detail VALUES (?, ?, ?)", STRATEGY, AWARD, 2);
 
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"))
+        new ResourceDatabasePopulator(
+                        new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
+                        new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"))
                 .execute(userDatabase);
         userDb.execute(
                 "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
@@ -128,7 +135,8 @@ class DrawReliabilityTest {
                 + "strategy_mode INT, grant_type INT, grant_date TIMESTAMP, grant_state INT, "
                 + "award_id VARCHAR(64), award_type INT, award_name VARCHAR(64), award_content VARCHAR(64), "
                 + "uuid VARCHAR(64) UNIQUE, mq_state INT, create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
-                + "update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE (user_id, order_id))");
+                + "update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, delivery_resends INT NOT NULL DEFAULT 0, "
+                + "UNIQUE (user_id, order_id))");
 
         ShardRoutingDataSource routing = new ShardRoutingDataSource(mainDatabase, List.of(userDatabase));
         DataSourceTransactionManager transactions = new DataSourceTransactionManager(routing);
@@ -140,7 +148,10 @@ class DrawReliabilityTest {
                 mybatis.getMapper(StrategyMapper.class),
                 new TransactionTemplate(transactions));
         orders = new MyBatisOrderRepository(
-                mybatis.getMapper(OrderMapper.class), mybatis.getMapper(ParticipationMapper.class), shards);
+                mybatis.getMapper(OrderMapper.class),
+                mybatis.getMapper(ParticipationMapper.class),
+                shards,
+                Clock.systemUTC());
         participations = new MyBatisParticipationRepository(mybatis.getMapper(ParticipationMapper.class), shards);
     }
 
@@ -209,7 +220,8 @@ class DrawReliabilityTest {
                 mock(RuleEngine.class),
                 () -> 100L,
                 events,
-                new LotteryMetrics(new SimpleMeterRegistry()));
+                new LotteryMetrics(new SimpleMeterRegistry()),
+                Clock.systemUTC());
 
         // No participation row in the shard, so recording the order fails in the real shard transaction.
         assertThatThrownBy(() -> service.draw(USER, ACTIVITY, null))
@@ -356,10 +368,81 @@ class DrawReliabilityTest {
                 """);
         userDb.update("UPDATE user_strategy_export_000 SET grant_state = 1 WHERE order_id = 101");
 
-        assertThat(orders.claimUndeliveredInvoices())
+        assertThat(orders.claimUndeliveredInvoices(5).toResend())
                 .extracting(Invoice::orderId)
                 .containsExactly(100L);
-        assertThat(orders.claimUndeliveredInvoices()).isEmpty();
+        assertThat(orders.claimUndeliveredInvoices(5).toResend()).isEmpty();
+    }
+
+    @Test
+    void orderStillUndeliveredAfterItsResendsIsHeldUntilAnOperatorReleasesIt() {
+        insertTake(7);
+        assertThat(recordOrder(7, 100)).isTrue();
+        PrizeFulfillment provider = mock(PrizeFulfillment.class);
+        AwardDelivery delivery = new AwardDelivery(provider);
+
+        for (int resend = 0; resend < 2; resend++) {
+            publishedLongAgo();
+            assertThat(orders.claimUndeliveredInvoices(2).toResend())
+                    .extracting(Invoice::orderId)
+                    .containsExactly(100L);
+        }
+        publishedLongAgo();
+        UndeliveredInvoices givenUp = orders.claimUndeliveredInvoices(2);
+        assertThat(givenUp.toResend()).isEmpty();
+        assertThat(givenUp.held()).extracting(Invoice::orderId).containsExactly(100L);
+        assertThat(grantState()).isEqualTo(GrantState.HELD.code());
+
+        // Held: no automatic resend, and a late message delivers nothing.
+        publishedLongAgo();
+        assertThat(orders.claimUndeliveredInvoices(2).held()).isEmpty();
+        assertThat(orders.heldInvoices(10)).extracting(Invoice::orderId).containsExactly(100L);
+        assertThat(orders.deliverOnce(USER, 100, AWARD, delivery::deliver).status())
+                .isEqualTo(DeliveryResult.Status.NOT_DUE);
+        verifyNoInteractions(provider);
+
+        assertThat(orders.releaseHeld(USER, 100)).map(Invoice::orderId).contains(100L);
+        assertThat(orders.releaseHeld(USER, 100)).isEmpty();
+        assertThat(orders.heldInvoices(10)).isEmpty();
+        assertThat(userDb.queryForObject("SELECT delivery_resends FROM user_strategy_export_000", Integer.class))
+                .isZero();
+        assertThat(orders.deliverOnce(USER, 100, AWARD, delivery::deliver).status())
+                .isEqualTo(DeliveryResult.Status.DELIVERED);
+    }
+
+    @Test
+    void scheduledAndManualPrizesAreNotSentBeforeTheyAreDue() {
+        insertTake(7);
+        insertTake(8);
+        LocalDateTime tomorrow = LocalDateTime.now(ZoneOffset.UTC).plusDays(1);
+        assertThat(orders.recordWin(
+                        new WinningOrder(100, USER, ACTIVITY, 7, granted(GrantType.SCHEDULED, tomorrow), COUPON)))
+                .isTrue();
+        assertThat(orders.recordWin(new WinningOrder(101, USER, ACTIVITY, 8, granted(GrantType.MANUAL, null), COUPON)))
+                .isTrue();
+        userDb.update("UPDATE user_strategy_export_000 SET create_time = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP)");
+
+        assertThat(orders.pendingInvoices()).isEmpty();
+        assertThat(orders.heldInvoices(10)).extracting(Invoice::orderId).containsExactly(101L);
+        PrizeFulfillment provider = mock(PrizeFulfillment.class);
+        assertThat(orders.deliverOnce(USER, 100, AWARD, new AwardDelivery(provider)::deliver)
+                        .status())
+                .isEqualTo(DeliveryResult.Status.NOT_DUE);
+        verifyNoInteractions(provider);
+
+        userDb.update("UPDATE user_strategy_export_000 SET grant_date = ? WHERE order_id = 100", tomorrow.minusDays(2));
+        assertThat(orders.pendingInvoices()).extracting(Invoice::orderId).containsExactly(100L);
+    }
+
+    private static Strategy granted(GrantType grantType, LocalDateTime grantDate) {
+        return new Strategy(STRATEGY, "", StrategyMode.SINGLE, grantType, grantDate, List.of());
+    }
+
+    private void publishedLongAgo() {
+        userDb.update("""
+                UPDATE user_strategy_export_000
+                SET mq_state = 1, update_time = TIMESTAMPADD(MINUTE, -31, CURRENT_TIMESTAMP)
+                """);
     }
 
     private static EmbeddedDatabase database() {

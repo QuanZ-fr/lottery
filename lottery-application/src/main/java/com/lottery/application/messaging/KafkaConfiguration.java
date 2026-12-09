@@ -1,14 +1,17 @@
 package com.lottery.application.messaging;
 
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.util.backoff.ExponentialBackOff;
 
 /**
@@ -18,7 +21,31 @@ import org.springframework.util.backoff.ExponentialBackOff;
 @Configuration(proxyBeanMethods = false)
 public class KafkaConfiguration {
 
+    /** Executor of {@link LotteryEventPublisher}. */
+    public static final String EVENT_SENDS = "eventSends";
+
     private static final int PARTITIONS = 3;
+
+    /**
+     * Bounded on purpose: while Kafka is unreachable each send can block for {@code max.block.ms}, so the queue
+     * fills and further events are refused at once instead of piling up in memory.
+     */
+    @Bean(EVENT_SENDS)
+    ThreadPoolTaskExecutor eventSends(
+            @Value("${lottery.kafka.send-threads:4}") int threads,
+            @Value("${lottery.kafka.send-queue:10000}") int queue) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("event-send-");
+        executor.setCorePoolSize(threads);
+        executor.setMaxPoolSize(threads);
+        executor.setQueueCapacity(queue);
+        // On shutdown, queued sends are dropped rather than awaited (Kafka may be the reason they wait): their
+        // orders stay unpublished and the retry job of a running instance sends them.
+        executor.setWaitForTasksToCompleteOnShutdown(false);
+        // Keeps the trace of the request that published the event.
+        executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
+        return executor;
+    }
 
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {

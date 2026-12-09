@@ -3,8 +3,10 @@ package com.lottery.infrastructure.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.NewTake;
 import com.lottery.domain.activity.RecordedTake;
+import com.lottery.domain.activity.StockUsage;
 import com.lottery.domain.activity.TakeState;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
@@ -40,7 +42,9 @@ class MyBatisParticipationRepositoryTest {
         first = H2Databases.create();
         second = H2Databases.create();
         for (EmbeddedDatabase shard : List.of(first, second)) {
-            new ResourceDatabasePopulator(new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"))
+            new ResourceDatabasePopulator(
+                            new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
+                            new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"))
                     .execute(shard);
             JdbcTemplate jdbc = new JdbcTemplate(shard);
             jdbc.execute("""
@@ -115,6 +119,31 @@ class MyBatisParticipationRepositoryTest {
         participations.record(take(8, FIRST_USER, ACTIVITY, 1, "late"));
         assertThat(participations.settleExpiredStock(FIRST_USER, 8)).isTrue();
         assertThat(participations.countTakes(ACTIVITY)).isEqualTo(1);
+    }
+
+    @Test
+    void stockUsageCountsHeldTakesUntilTheyAreRecordedOrDropped() {
+        participations.record(take(1, FIRST_USER, ACTIVITY, 1, null));
+        participations.holdStock(FIRST_USER, ACTIVITY, 2);
+        participations.holdStock(SECOND_USER, ACTIVITY, 3);
+        participations.holdStock(SECOND_USER, ACTIVITY + 1, 4);
+
+        assertThat(participations.stockUsage(ACTIVITY).recorded()).isEqualTo(1);
+        assertThat(participations.stockUsage(ACTIVITY).held())
+                .containsExactlyInAnyOrder(new TakeRef(FIRST_USER, 2), new TakeRef(SECOND_USER, 3));
+
+        // Recording deletes the hold in the same transaction; a sold-out take drops it.
+        participations.record(take(2, FIRST_USER, ACTIVITY, 2, null));
+        participations.dropStockHold(SECOND_USER, 3);
+        assertThat(participations.stockUsage(ACTIVITY)).isEqualTo(new StockUsage(2, List.of()));
+
+        // A hold that recovery released is not a held unit any more, and is kept to stop a late writer.
+        participations.holdStock(FIRST_USER, ACTIVITY, 5);
+        assertThat(participations.settleExpiredStock(FIRST_USER, 5)).isFalse();
+        participations.dropStockHold(FIRST_USER, 5);
+        assertThat(participations.stockUsage(ACTIVITY).used()).isEqualTo(2);
+        assertThatThrownBy(() -> participations.record(take(5, FIRST_USER, ACTIVITY, 3, null)))
+                .isInstanceOf(LotteryException.class);
     }
 
     private NewTake take(long takeId, String user, long activityId, int sequence, String requestKey) {

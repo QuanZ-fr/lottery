@@ -5,7 +5,7 @@ table, an administrator reviews them, users take part and draw, and won prizes a
 external provider. Draws use durable prize reservations, a Redis activity counter with reconciliation, and
 retryable prize delivery.
 
-**Stack:** Java 21 · Spring Boot 4 · MyBatis · MySQL 8 (sharded) · Redis · Apache Kafka · Flyway · Caffeine ·
+**Stack:** Java 25 · Spring Boot 4 · MyBatis · MySQL 8 (sharded) · Redis · Apache Kafka · Flyway · Caffeine ·
 Spring Security (OAuth2 resource server, Keycloak) · Micrometer + OpenTelemetry · ShedLock · Testcontainers ·
 Docker
 
@@ -31,9 +31,10 @@ Docker
 
 ### Key design points
 
-- **Activity stock.** Redis atomically reserves a unit while the user shard writes the participation. A scheduled
-  job settles stale units under the same shard lock used by the participation writer and refreshes the database display. If the Redis counter is lost, it is rebuilt from
-  participation records across the shards.
+- **Activity stock.** Each request records a hold in its user shard, then Redis atomically reserves a unit.
+  A scheduled job settles stale units under the same shard lock used by the participation writer and
+  refreshes the database display. If the Redis counter is lost, it is rebuilt from recorded participations
+  plus open holds, so requests in progress still count.
 - **Idempotent draws.** Send a unique `Idempotency-Key` for each intended draw. A retry of a recorded draw
   resumes it or returns its existing result.
 - **Sharding.** Participations and orders are split over 2 user databases × 4 tables, routed by a hash of the
@@ -44,7 +45,9 @@ Docker
   decision; the order goes to the user shard in a separate transaction; a recovery job reconciles what a crash
   leaves behind. See [docs/reliability.md](docs/reliability.md).
 - **Reliable delivery (outbox pattern).** The order row doubles as the outbox: it is saved as "pending",
-  published to Kafka, and a scheduled job retries unpublished invoices and published orders still undelivered.
+  published to Kafka from a bounded pool outside the request thread, and a scheduled job retries unpublished
+  invoices and published orders still undelivered. Scheduled grants wait for their date. Manual grants, and
+  orders still undelivered after 5 resends, are held for an operator.
 - **Idempotent consumers.** The consumer locks the order row, skips orders already delivered, commits the
   Kafka offset only after the work is done, and sends a stable `Idempotency-Key` to the provider.
 - **Probabilities to six decimals.** Rates are `DECIMAL(7,6)`; the draw works in integer millionths with a
@@ -54,7 +57,7 @@ Docker
 
 ## Run locally
 
-Requirements: JDK 21, Docker. The local Compose ports are bound to loopback. Redis uses AOF.
+Requirements: JDK 25, Docker. The local Compose ports are bound to loopback. Redis uses AOF.
 
 ```bash
 docker compose up -d                       # MySQL, Redis, Kafka
@@ -103,6 +106,8 @@ To use real identity-provider tokens instead, see [Keycloak](docs/operations.md#
 | `GET` | `/api/v1/admin/activities` | `lottery-admin` | Search by id, name, creator, paged |
 | `GET` | `/api/v1/admin/activities/{id}` | `lottery-admin` | Read one activity |
 | `POST` | `/api/v1/admin/activities/{id}/actions/{action}` | `lottery-admin` | `submit`, `approve`, `reject`, `withdraw`, `start`, `close`, `open` |
+| `GET` | `/api/v1/admin/orders/held` | `lottery-admin` | Orders waiting for an operator: manual grants and given-up deliveries |
+| `POST` | `/api/v1/admin/orders/release` | `lottery-admin` | Send a held order again (`202`); body `{"userId": "...", "orderId": "..."}` |
 | `GET` | `/ops/api/activities` | operator (HTTP Basic) | Operations console search |
 
 API ID fields in responses are strings so JavaScript can preserve 64-bit values. Activity creation times need
@@ -166,7 +171,7 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 ## Origin
 
 Started from the open-source [Lottery](https://github.com/fuzhengwei/Lottery) course project (Apache 2.0) and
-reworked: Spring Boot 2 / Java 8 → Spring Boot 4 / Java 21; Dubbo, Nacos and XXL-Job replaced by REST,
+reworked: Spring Boot 2 / Java 8 → Spring Boot 4 / Java 25; Dubbo, Nacos and XXL-Job replaced by REST,
 OAuth2/JWT and ShedLock; domain rewritten without Spring; in-house shard routing; Flyway migrations;
 reliability fixes for stock, reservation, outbox delivery and idempotent consumers; admin API, observability,
 Testcontainers and Docker Compose. See `NOTICE`.

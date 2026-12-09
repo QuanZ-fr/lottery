@@ -2,7 +2,9 @@ package com.lottery.infrastructure.persistence.mapper;
 
 import com.lottery.domain.activity.NewTake;
 import com.lottery.infrastructure.persistence.row.RecordedTakeRow;
+import com.lottery.infrastructure.persistence.row.StockHoldRow;
 import com.lottery.infrastructure.persistence.row.TakeRow;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -15,6 +17,12 @@ public interface ParticipationMapper {
     RecordedTakeRow findByRequestKey(@Param("userId") String userId, @Param("requestKey") String requestKey);
 
     Integer takeState(@Param("userId") String userId, @Param("takeId") long takeId);
+
+    void holdStock(@Param("userId") String userId, @Param("activityId") long activityId, @Param("takeId") long takeId);
+
+    void dropStockHold(@Param("userId") String userId, @Param("takeId") long takeId);
+
+    List<StockHoldRow> heldTakes(@Param("activityId") long activityId);
 
     void lockStockTake(@Param("userId") String userId, @Param("takeId") long takeId);
 

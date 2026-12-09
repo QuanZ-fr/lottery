@@ -4,8 +4,11 @@ import static com.lottery.domain.activity.Activities.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -64,6 +68,11 @@ class ActivityParticipationTest {
         assertThat(take.getValue().first()).isTrue();
         assertThat(take.getValue().takenAt()).isEqualTo(NOW);
         verify(stock).confirm(1L, TAKE);
+        // The hold is written before Redis counts the unit, so a rebuilt counter includes this take.
+        InOrder order = inOrder(participations, stock);
+        order.verify(participations).holdStock(USER, 1L, 42L);
+        order.verify(stock).take(activity, TAKE);
+        verify(participations, never()).dropStockHold(any(), anyLong());
     }
 
     @Test
@@ -101,6 +110,22 @@ class ActivityParticipationTest {
         assertThatThrownBy(() -> participation.join(USER, 1L, null))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.SOLD_OUT));
+        verify(participations, never()).record(any());
+    }
+
+    @Test
+    void holdIsDroppedWhenTheCounterIsSoldOutOrFails() {
+        Activity activity = Activities.running();
+        when(activities.find(1L)).thenReturn(Optional.of(activity));
+        when(participations.findUnfinished(USER, 1L)).thenReturn(Optional.empty());
+        when(participations.participationsLeft(USER, 1L)).thenReturn(OptionalInt.empty());
+        IllegalStateException redisDown = new IllegalStateException("Redis down");
+        when(stock.take(activity, TAKE)).thenReturn(OptionalInt.empty()).thenThrow(redisDown);
+
+        assertThatThrownBy(() -> participation.join(USER, 1L, null)).isInstanceOf(LotteryException.class);
+        assertThatThrownBy(() -> participation.join(USER, 1L, null)).isSameAs(redisDown);
+
+        verify(participations, times(2)).dropStockHold(USER, 42L);
         verify(participations, never()).record(any());
     }
 

@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
       # Formatting, unit tests, coverage thresholds and the Testcontainers end-to-end test
       # (Docker is available on GitHub runners).

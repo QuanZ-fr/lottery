@@ -20,8 +20,8 @@ public interface OrderRepository {
     Optional<Award> findPrize(String userId, long takeId);
 
     /**
-     * Locks the order, calls {@code deliver} unless it is already delivered, then marks it delivered and commits.
-     * A failure in {@code deliver} rolls back and leaves the order pending.
+     * Locks the order, calls {@code deliver} unless it is already delivered, held for an operator or not yet due,
+     * then marks it delivered and commits. A failure in {@code deliver} rolls back and leaves the order pending.
      *
      * @throws IllegalStateException when no order matches the user, order id and award
      */
@@ -31,13 +31,23 @@ public interface OrderRepository {
     /** Records the outcome of publishing the invoice. A published invoice is never marked failed afterwards. */
     void markInvoice(String userId, long orderId, InvoiceState state);
 
-    /** Orders whose invoice failed or was never published, from every shard. */
+    /** Due orders whose invoice failed or was never published, from every shard. Held orders are left out. */
     List<Invoice> pendingInvoices();
 
     /**
-     * Orders published long ago but still not delivered, from every shard: the consumer gave up on them (dead
-     * letter) or the message was lost. Each one returned is marked as resent now, so it comes back only after
-     * the same delay.
+     * Due orders published long ago but still not delivered, from every shard: the consumer gave up on them (dead
+     * letter) or the message was lost. Each one is marked as resent now, so it comes back only after the same
+     * delay. An order already resent {@code maxResends} times is held for an operator instead.
      */
-    List<Invoice> claimUndeliveredInvoices();
+    UndeliveredInvoices claimUndeliveredInvoices(int maxResends);
+
+    /** Orders held for an operator, in order id order, from every shard. */
+    List<Invoice> heldInvoices(int limit);
+
+    /**
+     * Gives a held order back to automatic delivery, with its resends counted from zero.
+     *
+     * @return its invoice, to publish, or empty if the user has no such order held
+     */
+    Optional<Invoice> releaseHeld(String userId, long orderId);
 }

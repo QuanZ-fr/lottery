@@ -19,7 +19,8 @@ public enum ErrorCode {
     SOLD_OUT(Category.CONFLICT),
     CONCURRENT_REQUEST(Category.CONFLICT),
     INVALID_STATE_TRANSITION(Category.CONFLICT),
-    DUPLICATE_ACTIVITY(Category.CONFLICT);
+    DUPLICATE_ACTIVITY(Category.CONFLICT),
+    ORDER_NOT_HELD(Category.CONFLICT);
 
     public enum Category {
         /** Malformed input (400). */

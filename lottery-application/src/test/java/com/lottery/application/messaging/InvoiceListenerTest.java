@@ -32,7 +32,7 @@ class InvoiceListenerTest {
     @Test
     void countsNewDeliveriesOnlyAfterTheRepositoryReturns() {
         when(orders.deliverOnce(eq("alice"), eq(7L), eq("coupon"), any()))
-                .thenReturn(new DeliveryResult(AwardType.COUPON, false));
+                .thenReturn(new DeliveryResult(AwardType.COUPON, DeliveryResult.Status.DELIVERED));
 
         listener.onInvoice(message(), ack);
 
@@ -45,7 +45,18 @@ class InvoiceListenerTest {
     @Test
     void acknowledgesDuplicatesWithoutCountingThemAsNewPrizes() {
         when(orders.deliverOnce(eq("alice"), eq(7L), eq("coupon"), any()))
-                .thenReturn(new DeliveryResult(AwardType.COUPON, true));
+                .thenReturn(new DeliveryResult(AwardType.COUPON, DeliveryResult.Status.ALREADY_DELIVERED));
+
+        listener.onInvoice(message(), ack);
+
+        verify(ack).acknowledge();
+        verifyNoInteractions(metrics);
+    }
+
+    @Test
+    void acknowledgesAMessageForAHeldOrNotYetDueOrderWithoutCountingIt() {
+        when(orders.deliverOnce(eq("alice"), eq(7L), eq("coupon"), any()))
+                .thenReturn(new DeliveryResult(AwardType.COUPON, DeliveryResult.Status.NOT_DUE));
 
         listener.onInvoice(message(), ack);
 

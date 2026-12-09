@@ -61,11 +61,15 @@ public class InvoiceListener {
             throw new IllegalArgumentException("Invoice without order, user or award");
         }
         DeliveryResult result = orders.deliverOnce(userId, orderId, awardId, delivery::deliver);
-        if (result.alreadyDelivered()) {
-            log.info("Prize of order {} was already delivered; duplicate message skipped", orderId);
-        } else {
-            metrics.prizeDelivered(result.awardType());
-            log.info("Prize of order {} delivered", orderId);
+        switch (result.status()) {
+            case DELIVERED -> {
+                metrics.prizeDelivered(result.awardType());
+                log.info("Prize of order {} delivered", orderId);
+            }
+            case ALREADY_DELIVERED ->
+                log.info("Prize of order {} was already delivered; duplicate message skipped", orderId);
+            // Its invoice is published again once due, or when an operator releases it.
+            case NOT_DUE -> log.info("Prize of order {} is held or not due yet; message skipped", orderId);
         }
     }
 

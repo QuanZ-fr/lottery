@@ -2,9 +2,15 @@ package com.lottery.infrastructure.persistence.row;
 
 import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardType;
+import com.lottery.domain.award.GrantState;
 import com.lottery.domain.award.Invoice;
+import com.lottery.domain.strategy.GrantType;
+import java.time.LocalDateTime;
 
-/** The part of a {@code user_strategy_export} row needed to deliver its prize. */
+/**
+ * The part of a {@code user_strategy_export} row needed to deliver its prize. Rows of earlier versions can have
+ * no grant type or state: they are delivered at once.
+ */
 public record OrderRow(
         String userId,
         long orderId,
@@ -12,10 +18,23 @@ public record OrderRow(
         int awardType,
         String awardName,
         String awardContent,
-        Integer grantState) {
+        Integer grantType,
+        LocalDateTime grantDate,
+        Integer grantState,
+        int deliveryResends) {
 
     public boolean delivered() {
-        return grantState != null && grantState == 1;
+        return grantState != null && grantState == GrantState.DELIVERED.code();
+    }
+
+    /** Not held for an operator, and its grant date (scheduled grants only) has come. */
+    public boolean due(LocalDateTime now) {
+        boolean held = grantState != null && grantState == GrantState.HELD.code();
+        boolean scheduledLater = grantType != null
+                && grantType == GrantType.SCHEDULED.code()
+                && grantDate != null
+                && grantDate.isAfter(now);
+        return !held && !scheduledLater;
     }
 
     public Award toAward() {
