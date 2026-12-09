@@ -40,16 +40,19 @@ Alert on increases of `lottery.invoices.held`: each one is a won prize that will
 operator. List them with `GET /api/v1/admin/orders/held?size=50`, and pass the page's `nextAfter` as
 `after` for the next page (`nextAfter` is null on the last one). Look up one order with
 `GET /api/v1/admin/orders/{orderId}?userId=...`. Fix the cause (provider configuration, retired award), then
-release each one with `POST /api/v1/admin/orders/release`. Manual-grant orders show up in the same list. An
+release each one with `POST /api/v1/admin/orders/release`. Manual-grant orders show up in the same list.
+After upgrading from version 7, so do manual-grant orders released then but not delivered yet: check them
+and release them again. An
 order shown with an `UNKNOWN(...)` award type cannot be released until its type is corrected in the database.
 
 ## Stock counter alerts
 
-Alert on any increase of `lottery.stock.counter.discarded`: Redis lost writes it had acknowledged, usually a
-failover to a replica that was behind, or a restore. The stock ledger in the main database still refused
-every unit beyond the stock, so nothing was oversold; until the job ran, those refusals cost a main-database
-round trip each instead of being answered by Redis. The counter is rebuilt at the next take. With replicas, set `LOTTERY_STOCK_MIN_REPLICA_ACKS` to their number to make this
-rare. Warnings about released stock claims mean requests stopped between claiming a unit and recording the
+Alert on any increase of `lottery.stock.counter.discarded`. The log says whether the counter was behind
+the recorded participations (Redis lost acknowledged writes: a failover to a replica that was behind, or a
+restore) or ahead of them (Redis lost its pending units, so the activity looked sold out too early). When it
+was behind, the stock ledger in the main database still refused every unit beyond the stock, so nothing was
+oversold. The counter is rebuilt at the next take. With replicas, set `LOTTERY_STOCK_MIN_REPLICA_ACKS` to
+their number to make this rare. Warnings about released stock claims mean requests stopped between claiming a unit and recording the
 participation; the units are available again.
 
 ## Upgrading an existing deployment

@@ -53,15 +53,25 @@ record: refused by its own request, or marked released under the shard lock by t
 settles unconfirmed claims older than the threshold, for requests that stopped between claiming and
 recording. A claim stuck there makes the activity sell less for up to the threshold, never more.
 
+An activity created before the ledger has participations without claims. Its ledger starts on its first
+claim: until then no claim commits, so nothing can be recorded meanwhile, and the claimed count is set to the
+participations recorded in the user databases plus the unconfirmed claims. The races in that count only add
+units (a claim recorded while it is counted, a claim released meanwhile), so the activity can at worst sell
+one unit less per such race. Activities created later start at zero.
+
 Two more measures keep the database from having to refuse often. With replicas, set
 `lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to their number: each take then waits
 (`WAIT`, `lottery.stock.replica-ack-timeout`, 100 ms by default) until the replicas have the unit, and a unit
 they did not acknowledge in time is given back and the request fails. WAIT covers the writes of one
 connection, so it runs right after the take on the same connection; with Lettuce's shared connection, other
 Redis commands of the instance wait behind it for one replication round trip. WAIT makes a lost write less
-likely but does not make it impossible. The stock job also reads the recorded participations and then the
-counter: a healthy counter can never count fewer. If it does, the job drops it, logs an error and counts
-`lottery.stock.counter.discarded` (alert on any), and the next take rebuilds it.
+likely but does not make it impossible. The stock job also checks the counter against the recorded
+participations, read once before and once after the counter (its count and its pending units are read in one
+script). A healthy counter counts every take recorded before it is read, and no more than the takes
+recorded after it is read plus its pending units. One that counts fewer (behind: Redis restored an old
+state) or more (ahead: Redis lost pending units, which can then never be given back, and the activity would
+look sold out for good) is dropped. The job logs an error and counts `lottery.stock.counter.discarded`
+(alert on any), and the next take rebuilds the counter from the user databases.
 
 ## Draw and prize stock
 
@@ -145,13 +155,14 @@ delivery and the local database transaction does not commit.
 
 - Pause draws and stop the old instances before starting the new version. Old writers lack the stock guard.
   Flyway applies main and shard migrations separately, including the main ID sequence and the shard stock
-  guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. Version 7
-  also holds the undelivered manual-grant orders written by earlier versions, so that they still need an
-  operator: it is the version that starts creating manual grants held, so every waiting one it finds predates
-  approvals, and no later migration changes a manual grant. Version 8 dates the stock holds so stale ones can
-  be found, and version 9 widens `strategy_id` to 64 bits and indexes held orders by id. Main version 6
-  widens `rule_tree_node.tree_id`. Main version 7 adds the stock ledger and starts each activity's claimed
-  count from the remaining stock last shown, so run the stock job with draws paused before upgrading. The
+  guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. Version 8
+  holds every undelivered manual-grant order, so that none is delivered without approval. That includes
+  orders an operator released under version 7 that were not delivered yet: the database keeps no proof of a
+  release, so they show up in the held list again and are released once more. Version 9 dates the stock
+  holds so stale ones can be found, and version 10 widens `strategy_id` to 64 bits and indexes held orders by
+  id. Main version 6 widens `rule_tree_node.tree_id`, main version 7 adds the stock ledger, and main version
+  8 makes the activities that already exist start their ledger from their recorded participations. Applied
+  migrations are never edited: a fix is a new version. The
   deployment uses four order tables per shard. A different shard layout requires a
   data migration.
 - Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`

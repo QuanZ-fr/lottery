@@ -70,9 +70,10 @@ public class ActivityStockJob {
             if (result.counterDiscarded()) {
                 metrics.stockCounterDiscarded();
                 log.error(
-                        "Activity {}: the stock counter counted fewer units than the recorded participations"
-                                + " (Redis failover or restore?); dropped, the next draw rebuilds it",
-                        activity.activityId());
+                        "Activity {}: the stock counter was {} the recorded participations (Redis failover,"
+                                + " restore or lost keys?); dropped, the next draw rebuilds it",
+                        activity.activityId(),
+                        result.counter() == ActivityStockReconciliation.CounterCheck.BEHIND ? "behind" : "ahead of");
             }
         } catch (RuntimeException failure) {
             log.error("Cannot reconcile the stock of activity {}", activity.activityId(), failure);

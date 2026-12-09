@@ -4,7 +4,7 @@ import com.lottery.domain.activity.ActivityStock.TakeRef;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.OptionalLong;
+import java.util.Optional;
 
 /**
  * Repairs what the live stock counter cannot repair itself:
@@ -14,8 +14,9 @@ import java.util.OptionalLong;
  *       confirmed if the participation exists, given back otherwise;
  *   <li>holds left by a process that stopped before Redis counted the unit, which a counter rebuild would
  *       otherwise count as used: released;
- *   <li>a stale counter, for example after a Redis failover to a replica that missed the latest takes: it can
- *       never count fewer units than the participations recorded, so if it does it is dropped and rebuilt;
+ *   <li>a wrong counter: one that counts fewer units than the participations recorded (Redis restored an old
+ *       state), or more than those plus the units still in flight (Redis lost pending units, which can then
+ *       never be given back): dropped and rebuilt from the user databases;
  *   <li>claims in the stock ledger of takes that were never recorded, left by a request that stopped: released;
  *   <li>the remaining stock shown in the database, recomputed from the participations actually recorded.
  * </ul>
@@ -54,8 +55,23 @@ public final class ActivityStockReconciliation {
             int givenBack,
             int holdsReleased,
             int claimsReleased,
-            boolean counterDiscarded,
-            int remainingStock) {}
+            CounterCheck counter,
+            int remainingStock) {
+
+        public boolean counterDiscarded() {
+            return counter != CounterCheck.CONSISTENT;
+        }
+    }
+
+    /** What the counter was found to be. */
+    public enum CounterCheck {
+        /** Consistent with the recorded participations, or absent. */
+        CONSISTENT,
+        /** Counted fewer units than recorded: it would sell units again. */
+        BEHIND,
+        /** Counted units neither recorded nor in flight: they would never be sold. */
+        AHEAD
+    }
 
     public Result reconcile(Activity activity) {
         long activityId = activity.activityId();
@@ -81,16 +97,24 @@ public final class ActivityStockReconciliation {
                 claimsReleased++;
             }
         }
-        // Read the records first: a healthy counter counts at least every take recorded before it is read.
-        long used = participations.countTakes(activityId);
-        OptionalLong counted = stock.counted(activityId);
-        boolean counterDiscarded = counted.isPresent() && counted.getAsLong() < used;
-        if (counterDiscarded) {
+        // A healthy counter counts every take recorded before it is read, and no more than the takes recorded
+        // after it was read plus its units in flight: hence one count of the records before and one after.
+        long recordedBefore = participations.countTakes(activityId);
+        Optional<ActivityStock.Counter> counter = stock.counter(activityId);
+        long used = counter.isPresent() ? participations.countTakes(activityId) : recordedBefore;
+        CounterCheck check = CounterCheck.CONSISTENT;
+        if (counter.isPresent() && counter.get().used() < recordedBefore) {
+            check = CounterCheck.BEHIND;
+        } else if (counter.isPresent()
+                && counter.get().used() > used + counter.get().inFlight()) {
+            check = CounterCheck.AHEAD;
+        }
+        if (check != CounterCheck.CONSISTENT) {
             stock.discardCounter(activityId);
         }
         int remaining = (int) Math.max(0, activity.stockCount() - used);
         activities.storeStockSurplus(activityId, remaining);
-        return new Result(confirmed, givenBack, holdsReleased, claimsReleased, counterDiscarded, remaining);
+        return new Result(confirmed, givenBack, holdsReleased, claimsReleased, check, remaining);
     }
 
     /**
