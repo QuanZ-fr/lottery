@@ -9,12 +9,12 @@
         <version>1.0.0-SNAPSHOT</version>
     </parent>
     <artifactId>lottery-domain</artifactId>
+    <description>Business rules in plain Java: no framework, no database, no network.</description>
+
     <dependencies>
-        <dependency><groupId>com.lottery</groupId><artifactId>lottery-common</artifactId></dependency>
-        <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>
-        <dependency><groupId>org.springframework</groupId><artifactId>spring-tx</artifactId></dependency>
-        <dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId></dependency>
-        <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
-        <dependency><groupId>jakarta.annotation</groupId><artifactId>jakarta.annotation-api</artifactId></dependency>
+        <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+        <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter-params</artifactId><scope>test</scope></dependency>
+        <dependency><groupId>org.assertj</groupId><artifactId>assertj-core</artifactId><scope>test</scope></dependency>
+        <dependency><groupId>org.mockito</groupId><artifactId>mockito-junit-jupiter</artifactId><scope>test</scope></dependency>
     </dependencies>
 </project>

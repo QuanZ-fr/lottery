@@ -1,16 +1,15 @@
 package com.lottery.infrastructure.sharding;
 
-import com.lottery.domain.support.sharding.ShardRouter;
 import com.zaxxer.hikari.HikariDataSource;
+import java.util.List;
+import java.util.stream.IntStream;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
-
-import javax.sql.DataSource;
-import java.util.List;
-import java.util.stream.IntStream;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * Builds one connection pool per database, migrates each with Flyway and exposes a single routing
@@ -21,8 +20,13 @@ import java.util.stream.IntStream;
 public class ShardingConfiguration {
 
     @Bean
-    public ShardRouter shardRouter(ShardingProperties properties) {
+    public HashShardRouter shardRouter(ShardingProperties properties) {
         return new HashShardRouter(properties.shards().size(), properties.tableCount());
+    }
+
+    @Bean
+    public ShardTransactions shardTransactions(HashShardRouter router, PlatformTransactionManager transactionManager) {
+        return new ShardTransactions(router, transactionManager);
     }
 
     @Bean
@@ -30,7 +34,9 @@ public class ShardingConfiguration {
     public ShardRoutingDataSource dataSource(ShardingProperties properties) {
         HikariDataSource main = pool("lottery-main", properties.main());
         List<HikariDataSource> shards = IntStream.range(0, properties.shards().size())
-                .mapToObj(i -> pool("lottery-db%02d".formatted(i + 1), properties.shards().get(i).orCredentialsOf(properties.main())))
+                .mapToObj(i -> pool(
+                        "lottery-db%02d".formatted(i + 1),
+                        properties.shards().get(i).orCredentialsOf(properties.main())))
                 .toList();
         if (properties.migrate()) {
             if (properties.demoData()) {
@@ -41,11 +47,6 @@ public class ShardingConfiguration {
             shards.forEach(shard -> migrate(shard, "classpath:db/migration/shard"));
         }
         return new ShardRoutingDataSource(main, shards);
-    }
-
-    @Bean
-    public ShardRoutingAspect shardRoutingAspect(ShardRouter router) {
-        return new ShardRoutingAspect(router);
     }
 
     @Bean

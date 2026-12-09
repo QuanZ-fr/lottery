@@ -1,5 +1,7 @@
 # Local environment: docker compose up -d
-# Starts MySQL (main + 2 user databases), Redis and Kafka; add "--profile app" to also run the service.
+# Starts MySQL (main + 2 user databases), Redis and Kafka.
+#   --profile app       also runs the service (HS256 dev tokens from scripts/dev-token.sh)
+#   --profile keycloak  also runs Keycloak with the "lottery" realm (see docs/operations.md)
 services:
   mysql:
     image: mysql:8.4
@@ -59,9 +61,13 @@ services:
       DB_SHARD2_URL: jdbc:mysql://mysql:3306/lottery_02
       REDIS_HOST: redis
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # Set LOTTERY_ISSUER_URI=http://keycloak:8080/realms/lottery to verify Keycloak tokens instead.
+      LOTTERY_ISSUER_URI: ${LOTTERY_ISSUER_URI:-}
       LOTTERY_JWT_SECRET: ${LOTTERY_JWT_SECRET:-local-development-secret-change-me!}
       LOTTERY_DEMO_DATA: "true"
       LOTTERY_AWARD_SIMULATION_ENABLED: "true"
+      # One JSON object per log line (Elastic Common Schema), with trace and span ids.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     depends_on:
       mysql:
         condition: service_healthy
@@ -69,6 +75,20 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+
+  keycloak:
+    profiles: ["keycloak"]
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "8180:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./docker/keycloak:/opt/keycloak/data/import:ro
 
 volumes:
   mysql-data:

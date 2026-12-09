@@ -9,10 +9,18 @@
         <version>1.0.0-SNAPSHOT</version>
     </parent>
     <artifactId>lottery-application</artifactId>
+    <properties>
+        <!-- Most of this module is exercised by the cross-module tests in lottery-interfaces
+             (reliability and end-to-end tests); see the aggregate report there. -->
+        <coverage.minimum>0.25</coverage.minimum>
+    </properties>
+
     <dependencies>
         <dependency><groupId>com.lottery</groupId><artifactId>lottery-domain</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-kafka</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jackson</artifactId></dependency>
         <dependency><groupId>net.javacrumbs.shedlock</groupId><artifactId>shedlock-spring</artifactId></dependency>
+        <dependency><groupId>io.micrometer</groupId><artifactId>micrometer-core</artifactId></dependency>
+        <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
     </dependencies>
 </project>

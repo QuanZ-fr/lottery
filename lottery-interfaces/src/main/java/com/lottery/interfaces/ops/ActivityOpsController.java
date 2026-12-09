@@ -1,9 +1,13 @@
 package com.lottery.interfaces.ops;
 
-import com.lottery.application.process.deploy.IActivityDeployProcess;
-import com.lottery.domain.activity.model.aggregates.ActivityInfoLimitPageRich;
-import com.lottery.domain.activity.model.req.ActivityInfoLimitPageReq;
-import com.lottery.domain.activity.model.vo.ActivityVO;
+import com.lottery.application.activity.ActivityAdminService;
+import com.lottery.domain.activity.Activity;
+import com.lottery.domain.activity.ActivitySearch;
+import com.lottery.domain.shared.Page;
+import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
+import java.time.LocalDateTime;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -17,12 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import jakarta.servlet.http.HttpServletRequest;
-import java.net.URI;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.List;
-
+/** Read-only activity search for operators, served under {@code /ops} with its own login. */
 @RestController
 @RequestMapping("/ops")
 @ConditionalOnProperty(name = "lottery.ops.enabled", havingValue = "true")
@@ -31,51 +30,44 @@ public class ActivityOpsController {
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_FILTER_LENGTH = 64;
 
-    private final IActivityDeployProcess activities;
+    private final ActivityAdminService activities;
 
-    public ActivityOpsController(IActivityDeployProcess activities) {
+    public ActivityOpsController(ActivityAdminService activities) {
         this.activities = activities;
     }
 
     @GetMapping
     public ResponseEntity<Void> redirectToIndex(HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.FOUND)
-                .location(URI.create(request.getContextPath() + "/ops/")).build();
+                .location(URI.create(request.getContextPath() + "/ops/"))
+                .build();
     }
 
     @GetMapping(value = "/", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<Resource> index() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
                 .body(new ClassPathResource("lottery-ops/index.html"));
     }
 
     @GetMapping("/api/activities")
-    public ActivityPage list(@RequestParam(defaultValue = "1") int page,
-                             @RequestParam(defaultValue = "20") int size,
-                             @RequestParam(required = false) Long activityId,
-                             @RequestParam(required = false) String activityName,
-                             @RequestParam(required = false) String creator) {
-        if (page < 1 || size < 1 || size > MAX_PAGE_SIZE
-                || (long) (page - 1) * size > Integer.MAX_VALUE
-                || (activityId != null && activityId < 1)) {
+    public ActivityPage list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Long activityId,
+            @RequestParam(required = false) String activityName,
+            @RequestParam(required = false) String creator) {
+        if (page < 1 || size < 1 || size > MAX_PAGE_SIZE || (activityId != null && activityId < 1)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid page, page size or activity ID");
         }
-
-        ActivityInfoLimitPageReq request = new ActivityInfoLimitPageReq(page, size);
-        request.setActivityId(activityId);
-        request.setActivityName(filter(activityName));
-        request.setCreator(filter(creator));
-
-        ActivityInfoLimitPageRich result = activities.queryActivityInfoLimitPage(request);
-        List<ActivityRow> rows = new ArrayList<>();
-        for (ActivityVO activity : result.getActivityVOList()) {
-            rows.add(new ActivityRow(activity));
-        }
-        return new ActivityPage(result.getCount(), rows);
+        Page<Activity> result =
+                activities.search(new ActivitySearch(activityId, filter(activityName), filter(creator), page, size));
+        return new ActivityPage(
+                result.total(), result.items().stream().map(ActivityRow::of).toList());
     }
 
-    private String filter(String input) {
-        if (input == null || input.trim().isEmpty()) {
+    private static String filter(String input) {
+        if (input == null || input.isBlank()) {
             return null;
         }
         String value = input.trim();
@@ -85,35 +77,29 @@ public class ActivityOpsController {
         return value;
     }
 
-    public static final class ActivityPage {
-        public final long total;
-        public final List<ActivityRow> rows;
+    public record ActivityPage(long total, List<ActivityRow> rows) {}
 
-        ActivityPage(long total, List<ActivityRow> rows) {
-            this.total = total;
-            this.rows = rows;
-        }
-    }
+    /** Ids are strings so that the browser shows ids above JavaScript's safe integer range exactly. */
+    public record ActivityRow(
+            String activityId,
+            String activityName,
+            String creator,
+            int state,
+            int stockCount,
+            int stockSurplusCount,
+            LocalDateTime beginDateTime,
+            LocalDateTime endDateTime) {
 
-    public static final class ActivityRow {
-        public final String activityId;
-        public final String activityName;
-        public final String creator;
-        public final Integer state;
-        public final Integer stockCount;
-        public final Integer stockSurplusCount;
-        public final Date beginDateTime;
-        public final Date endDateTime;
-
-        ActivityRow(ActivityVO activity) {
-            this.activityId = activity.getActivityId().toString();
-            this.activityName = activity.getActivityName();
-            this.creator = activity.getCreator();
-            this.state = activity.getState();
-            this.stockCount = activity.getStockCount();
-            this.stockSurplusCount = activity.getStockSurplusCount();
-            this.beginDateTime = activity.getBeginDateTime();
-            this.endDateTime = activity.getEndDateTime();
+        static ActivityRow of(Activity activity) {
+            return new ActivityRow(
+                    String.valueOf(activity.activityId()),
+                    activity.name(),
+                    activity.creator(),
+                    activity.state().code(),
+                    activity.stockCount(),
+                    activity.stockSurplusCount(),
+                    activity.beginTime(),
+                    activity.endTime());
         }
     }
 }

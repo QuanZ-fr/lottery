@@ -1,0 +1,24 @@
+{
+  "activityId": 200001,
+  "name": "Summer draw",
+  "description": "Prizes for loyal customers",
+  "beginTime": "2026-06-01T00:00:00",
+  "endTime": "2030-06-30T23:59:59",
+  "stock": 1000,
+  "participationsPerUser": 3,
+  "awards": [
+    {"awardId": "S-1", "type": "PHYSICAL", "name": "Bike", "content": "Shipped to the winner"},
+    {"awardId": "S-2", "type": "COUPON", "name": "Voucher", "content": "10 EUR"},
+    {"awardId": "S-3", "type": "DESCRIPTION", "name": "Thank you", "content": "Better luck next time"}
+  ],
+  "strategy": {
+    "strategyId": 20001,
+    "description": "One draw, independent chances",
+    "mode": "SINGLE",
+    "awards": [
+      {"awardId": "S-1", "count": 1, "rate": 0.000500},
+      {"awardId": "S-2", "count": 500, "rate": 0.250000},
+      {"awardId": "S-3", "count": 1000, "rate": 0.500000}
+    ]
+  }
+}

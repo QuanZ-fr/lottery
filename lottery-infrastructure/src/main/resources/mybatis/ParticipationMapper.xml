@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lottery.infrastructure.persistence.mapper.ParticipationMapper">
+
+    <select id="findUnfinished" resultType="com.lottery.infrastructure.persistence.row.TakeRow">
+        SELECT take_id, strategy_id FROM user_take_activity
+        WHERE user_id = #{userId} AND activity_id = #{activityId} AND state = 0
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <select id="participationsLeft" resultType="java.lang.Integer">
+        SELECT left_count FROM user_take_activity_count WHERE user_id = #{userId} AND activity_id = #{activityId}
+    </select>
+
+    <insert id="insertCount">
+        INSERT INTO user_take_activity_count (user_id, activity_id, total_count, left_count)
+        VALUES (#{take.userId}, #{take.activityId}, #{take.allowed}, #{take.allowed} - 1)
+    </insert>
+
+    <update id="decrementLeft">
+        UPDATE user_take_activity_count SET left_count = left_count - 1, update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND activity_id = #{activityId} AND left_count &gt; 0
+    </update>
+
+    <insert id="insertTake">
+        INSERT INTO user_take_activity
+            (user_id, take_id, activity_id, activity_name, take_date, take_count, strategy_id, state, uuid)
+        VALUES (#{take.userId}, #{take.takeId}, #{take.activityId}, #{take.activityName}, #{take.takenAt},
+                #{take.sequence}, #{take.strategyId}, 0, #{uuid})
+    </insert>
+
+    <update id="markDrawn">
+        UPDATE user_take_activity SET state = 1, update_time = CURRENT_TIMESTAMP(3)
+        WHERE user_id = #{userId} AND activity_id = #{activityId} AND take_id = #{takeId} AND state = 0
+    </update>
+</mapper>

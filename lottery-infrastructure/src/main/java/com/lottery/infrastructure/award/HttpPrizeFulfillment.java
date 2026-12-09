@@ -1,92 +1,61 @@
 package com.lottery.infrastructure.award;
 
-import com.lottery.common.Constants.AwardType;
-import com.lottery.domain.award.model.req.GoodsReq;
-import com.lottery.domain.award.service.goods.PrizeFulfillment;
+import com.lottery.domain.award.AwardType;
+import com.lottery.domain.award.DeliveryRequest;
+import com.lottery.domain.award.PrizeFulfillment;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.Set;
-
 /**
- * Sends coupons, redeem codes and physical prizes to an external award provider.
- * <p>
- * The provider must deduplicate on the {@code Idempotency-Key} header: a retry after a timeout sends
- * the same key, so the user is never given the prize twice. Only 200, 201 and 204 count as delivered.
+ * Sends coupons, redeem codes and physical prizes to the prize provider as a JSON {@code POST}.
+ *
+ * <p>The provider must deduplicate on the {@code Idempotency-Key} header: a retry after a timeout sends the same
+ * key, so the user never gets the prize twice. Only 200, 201 and 204 count as delivered; anything else, a
+ * timeout included, throws so that the Kafka listener retries.
  */
-@Component
 public class HttpPrizeFulfillment implements PrizeFulfillment {
 
-    private static final Logger logger = LoggerFactory.getLogger(HttpPrizeFulfillment.class);
-    private static final Set<HttpStatusCode> DELIVERED = Set.of(HttpStatus.OK, HttpStatus.CREATED, HttpStatus.NO_CONTENT);
+    private static final Logger log = LoggerFactory.getLogger(HttpPrizeFulfillment.class);
+    private static final Set<HttpStatusCode> DELIVERED =
+            Set.of(HttpStatus.OK, HttpStatus.CREATED, HttpStatus.NO_CONTENT);
 
     private final RestClient client;
-    private final URI provider;
-    private final boolean simulationEnabled;
+    private final AwardProviderProperties properties;
 
-    @Autowired
-    public HttpPrizeFulfillment(@Value("${lottery.award.provider-url:}") String providerUrl,
-                                @Value("${lottery.award.simulation-enabled:false}") boolean simulationEnabled) {
-        this(RestClient.builder().requestFactory(timeouts()), providerUrl, simulationEnabled);
-    }
-
-    HttpPrizeFulfillment(RestClient.Builder builder, String providerUrl, boolean simulationEnabled) {
-        this.client = builder.build();
-        this.provider = providerUrl.isBlank() ? null : URI.create(providerUrl.trim());
-        this.simulationEnabled = simulationEnabled;
-        if (provider != null && (!("https".equals(provider.getScheme()) || "http".equals(provider.getScheme()))
-                || provider.getHost() == null)) {
-            throw new IllegalArgumentException("Award provider URL must be an absolute HTTP or HTTPS URL");
-        }
+    public HttpPrizeFulfillment(RestClient client, AwardProviderProperties properties) {
+        this.client = client;
+        this.properties = properties;
     }
 
     @Override
-    public void deliver(AwardType type, GoodsReq goods) {
-        if (provider == null) {
-            if (!simulationEnabled) {
-                throw new IllegalStateException("Award provider is not configured for " + type);
+    public void deliver(AwardType type, DeliveryRequest request) {
+        if (properties.providerUrl() == null) {
+            if (!properties.simulationEnabled()) {
+                throw new IllegalStateException("No prize provider configured (lottery.award.provider-url)");
             }
-            logger.info("Simulated award delivery for order {}", goods.getOrderId());
+            log.info("Simulated prize delivery for order {}", request.orderId());
             return;
         }
-
-        String orderId = goods.getOrderId().toString();
-        Map<String, Object> request = new LinkedHashMap<>();
-        request.put("orderId", orderId);
-        request.put("userId", goods.getuId());
-        request.put("awardId", goods.getAwardId());
-        request.put("awardType", type.getCode());
-        request.put("awardContent", goods.getAwardContent());
-
-        HttpStatusCode status = client.post().uri(provider)
+        String orderId = String.valueOf(request.orderId());
+        HttpStatusCode status = client.post()
+                .uri(properties.providerUrl())
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Idempotency-Key", "lottery-award-" + orderId)
-                .body(request)
+                .body(new ProviderRequest(
+                        orderId, request.userId(), request.awardId(), type.name(), request.awardContent()))
                 .retrieve()
                 .toBodilessEntity()
                 .getStatusCode();
         if (!DELIVERED.contains(status)) {
-            throw new IllegalStateException("Award provider did not confirm delivery for order " + orderId);
+            throw new IllegalStateException("Prize provider answered " + status + " for order " + orderId);
         }
     }
 
-    private static JdkClientHttpRequestFactory timeouts() {
-        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
-        requests.setReadTimeout(Duration.ofSeconds(3));
-        return requests;
-    }
+    /** Body sent to the provider. The order id is a string so that JavaScript clients keep all 64 bits. */
+    record ProviderRequest(String orderId, String userId, String awardId, String awardType, String awardContent) {}
 }

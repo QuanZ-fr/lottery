@@ -1,12 +1,11 @@
 package com.lottery.infrastructure.sharding;
 
-import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
-
-import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import javax.sql.DataSource;
+import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 
 /**
  * Hands out a connection to the user database chosen by the current route, or to the main database.
@@ -36,7 +35,8 @@ public class ShardRoutingDataSource extends AbstractRoutingDataSource implements
 
     @Override
     protected Object determineCurrentLookupKey() {
-        return ShardContext.database();
+        ShardLocation location = ShardContext.current();
+        return location == null ? null : location.databaseKey();
     }
 
     @Override
