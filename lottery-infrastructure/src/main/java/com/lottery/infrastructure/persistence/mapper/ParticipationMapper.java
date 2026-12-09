@@ -16,6 +16,14 @@ public interface ParticipationMapper {
 
     Integer takeState(@Param("userId") String userId, @Param("takeId") long takeId);
 
+    void lockStockTake(@Param("userId") String userId, @Param("takeId") long takeId);
+
+    boolean stockTakeReleased(@Param("userId") String userId, @Param("takeId") long takeId);
+
+    void markStockTakeReleased(@Param("userId") String userId, @Param("takeId") long takeId);
+
+    void deleteStockGuard(@Param("userId") String userId, @Param("takeId") long takeId);
+
     Integer participationsLeft(@Param("userId") String userId, @Param("activityId") long activityId);
 
     long countTakes(@Param("activityId") long activityId);

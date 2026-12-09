@@ -9,14 +9,17 @@ the unit. A second release has no effect. If a database failure leaves the commi
 application leaves the unit pending for reconciliation.
 
 Each minute the stock job looks up pending units older than the configured threshold (10 minutes by
-default). It confirms the unit if the corresponding participation exists and releases it otherwise. The job
-also recomputes the display stock from participation counts across the user shards. Draw eligibility uses
-the Redis counter. The display value can lag.
+default). The recovery job and the writer lock the same row on the user's shard. If the writer commits
+first, the job confirms the Redis unit. If recovery gets the lock first, it commits a release marker before
+returning the unit to Redis. A late writer sees the marker and cannot create the participation or debit the
+user's quota. If the Redis release fails, the job can retry it against the same marker. The guard rows for
+recorded takes are removed in the transaction. Release markers are kept so a delayed writer cannot reuse
+the same take. The job also recomputes the displayed stock from actual participation counts.
 
 When the Redis counter is missing, it is rebuilt from recorded participations across the shards. Local
 Compose uses Redis AOF. A complete Redis data loss during active writes can lose pending units, so quiesce
-draw traffic during a rebuild after a data-loss incident. Keep the stale threshold above the maximum
-lifetime of a participation write.
+draw traffic during a rebuild after a data-loss incident. Keep the stale threshold above normal request
+latency to avoid cancelling legitimately slow requests.
 
 ## Draw and prize stock
 
@@ -59,28 +62,35 @@ dead-letter topic fails, the source offset stays uncommitted. The database resen
 orders whose messages reached the dead-letter queue or were lost.
 
 The HTTP provider receives `orderId` as a string, plus `userId`, `awardId`, `awardType` and
-`awardContent`. It must deduplicate on `Idempotency-Key` and return 200, 201 or 204 after delivery,
-including for a request it previously completed. HTTP 202, timeouts and errors leave the order pending.
+`awardContent`. The award type defaults to names such as `COUPON`. Set `LOTTERY_AWARD_TYPE_FORMAT=CODE`
+for numeric types such as `3`. The provider must deduplicate on `Idempotency-Key` and return 200, 201
+or 204 after delivery, including for a request it previously completed. HTTP 202, timeouts and errors
+leave the order pending.
 Local simulation is opt-in. Provider-side deduplication still matters when the provider completes the
 delivery and the local database transaction does not commit.
 
 ## Upgrading an existing deployment
 
-- **Kafka topics.** The previous service used `lottery_invoice` and `lottery_activity_partake`; this version
-  uses `lottery.invoices` and `lottery.participations`. Before switching consumers, pause old publishers
-  and drain the old topics or bridge the outstanding records into the new format. Reconcile published but
-  undelivered orders in the shards and monitor both generations of dead-letter topics during the cutover.
-  The scheduled resend is a fallback for stale orders, not an immediate migration of the old backlog.
-- **Provider contract.** This version sends string award types such as `COUPON`; older versions sent numeric
-  codes. Update the provider or install a translation adapter before deploying the new caller. Keep the
-  same order-based deduplication keys across the transition.
-- **Database.** Flyway applies main and shard migrations separately. Shard version 4 adds the optional request
-  key and supporting indexes. The deployment uses four order tables per shard; changing the shard layout
-  needs a data migration.
-- **Operations.** Scrape Prometheus and probe health on the management port (8082 by default). Watch the
-  failed Kafka sends, retry volume, consumer lag and dead-letter topics.
+- Pause draws and stop the old instances before starting the new version. Old writers lack the stock guard.
+  Flyway applies main and shard migrations separately, including the main ID sequence and the shard stock
+  guard in version 5. The deployment uses four order tables per shard. A different shard layout requires a
+  data migration.
+- Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`
+  with the existing `lottery` consumer group. New events go to `lottery.invoices` and
+  `lottery.participations`. Old invoices use the same locked delivery path as new invoices. Old
+  participation messages refresh the display from committed records.
+- Monitor consumer lag and both sets of dead-letter topics. The scheduled resend covers published but
+  undelivered orders after 30 minutes. Disable the legacy listeners after the old lag reaches zero and
+  any failed deliveries have been reconciled.
+- Keep the existing provider format during cutover. Use `LOTTERY_AWARD_TYPE_FORMAT=CODE` for a provider
+  that expects the original numeric format. An order keeps the same deduplication key across versions.
+- Participation and order IDs now come from the main database in blocks of 256. Instances may leave gaps
+  when they restart. IDs are unique across instances sharing that database and clients should treat them as
+  opaque strings. Remove the old worker ID setting. If restoring the main database to an earlier point in time,
+  stop all writers and advance the sequence above the largest surviving IDs before resuming.
+- Scrape Prometheus and probe health on the management port (8082 by default).
 
 ## Verification
 
 `./mvnw verify` runs the unit, web and SQL tests. `./mvnw clean verify -Pintegration` also exercises the
-activity stock Lua scripts in Redis and the HTTP-to-Kafka flow against MySQL, Redis and Kafka containers.
+activity stock Lua scripts in Redis, the stock recovery race on MySQL and old invoice replay on Kafka.

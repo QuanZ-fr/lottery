@@ -2,22 +2,45 @@ package com.lottery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 
+import com.lottery.domain.activity.NewTake;
+import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.award.AwardType;
+import com.lottery.domain.shared.ErrorCode;
+import com.lottery.domain.shared.IdGenerator;
+import com.lottery.domain.shared.LotteryException;
+import com.lottery.infrastructure.award.HttpPrizeFulfillment;
+import com.lottery.infrastructure.sharding.HashShardRouter;
 import com.lottery.interfaces.web.TestTokens;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -32,6 +55,9 @@ import org.testcontainers.utility.MountableFile;
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class LotteryApplicationIT {
+
+    private static final String LEGACY_USER = "it-legacy-member";
+    private static final long LEGACY_ORDER = 987654321;
 
     @Container
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
@@ -49,6 +75,7 @@ class LotteryApplicationIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        seedLegacyOrder();
         registry.add("lottery.datasource.main.url", () -> jdbcUrl("lottery"));
         registry.add("lottery.datasource.shards[0].url", () -> jdbcUrl("lottery_01"));
         registry.add("lottery.datasource.shards[1].url", () -> jdbcUrl("lottery_02"));
@@ -57,6 +84,7 @@ class LotteryApplicationIT {
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("lottery.security.jwt-secret", () -> TestTokens.SECRET);
+        registry.add("lottery.kafka.legacy-topics-enabled", () -> "true");
         registry.add("lottery.award.simulation-enabled", () -> "true");
         registry.add("management.server.port", () -> "0");
     }
@@ -66,6 +94,111 @@ class LotteryApplicationIT {
 
     @LocalManagementPort
     int managementPort;
+
+    @Autowired
+    private KafkaTemplate<String, String> kafka;
+
+    @Autowired
+    private ParticipationRepository participations;
+
+    @Autowired
+    private IdGenerator ids;
+
+    @MockitoSpyBean
+    private HttpPrizeFulfillment fulfillment;
+
+    @Test
+    void oldInvoiceIsDeliveredAndReplayOnTheNewTopicIsAcknowledgedWithoutAnotherDelivery() throws Exception {
+        String user = LEGACY_USER;
+        long orderId = LEGACY_ORDER;
+        String key = Long.toString(orderId);
+        kafka.send("lottery_invoice", key, """
+                {"uId":"%s","orderId":%d,"awardId":"legacy-coupon","awardType":3,"awardContent":"old"}
+                """.formatted(user, orderId)).get(10, TimeUnit.SECONDS);
+        awaitDelivered(user);
+
+        var replay = kafka.send("lottery.invoices", key, """
+                {"userId":"%s","orderId":%d,"awardId":"legacy-coupon","awardType":"COUPON"}
+                """.formatted(user, orderId))
+                .get(10, TimeUnit.SECONDS)
+                .getRecordMetadata();
+        awaitCommittedOffset(new TopicPartition(replay.topic(), replay.partition()), replay.offset() + 1);
+
+        verify(fulfillment)
+                .deliver(
+                        eq(AwardType.COUPON),
+                        argThat(request -> request.orderId() == orderId
+                                && request.awardContent().equals("SKU-1")));
+    }
+
+    @Test
+    void stockRecoveryAndAConcurrentWriterCannotBothWinOnMysql() throws Exception {
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            for (int attempt = 0; attempt < 4; attempt++) {
+                String user = "it-stock-race-" + attempt;
+                long takeId = ids.nextId();
+                NewTake take = new NewTake(
+                        takeId, user, 499001L, "Race", 49901L, 1, 1, LocalDateTime.now(ZoneOffset.UTC), null);
+                CountDownLatch start = new CountDownLatch(1);
+                var writer = workers.submit(() -> {
+                    start.await();
+                    try {
+                        participations.record(take);
+                        return true;
+                    } catch (LotteryException failure) {
+                        assertThat(failure.code()).isEqualTo(ErrorCode.CONCURRENT_REQUEST);
+                        return false;
+                    }
+                });
+                var recovery = workers.submit(() -> {
+                    start.await();
+                    return participations.settleExpiredStock(user, takeId);
+                });
+                start.countDown();
+
+                boolean recorded = writer.get(10, TimeUnit.SECONDS);
+                assertThat(recovery.get(10, TimeUnit.SECONDS)).isEqualTo(recorded);
+                assertThat(participations.takeState(user, takeId).isPresent()).isEqualTo(recorded);
+            }
+        }
+    }
+
+    private static void seedLegacyOrder() {
+        var location = new HashShardRouter(2, 4).locate(LEGACY_USER);
+        String shard = "lottery_%02d".formatted(location.database());
+        var dataSource = new DriverManagerDataSource(jdbcUrl(shard), "lottery", "lottery");
+        Flyway.configure()
+                .dataSource(dataSource)
+                .locations("classpath:db/migration/shard")
+                .target("2")
+                .load()
+                .migrate();
+
+        new JdbcTemplate(dataSource)
+                .update("""
+                INSERT INTO user_strategy_export_%s
+                    (u_id, order_id, grant_state, award_id, award_type, award_name, award_content, uuid, mq_state)
+                VALUES (?, ?, 0, 'legacy-coupon', 3, 'Coupon', 'SKU-1', ?, 1)
+                """.formatted(location.tableSuffix()), LEGACY_USER, LEGACY_ORDER, LEGACY_USER);
+    }
+
+    private static void awaitCommittedOffset(TopicPartition partition, long expectedOffset) throws Exception {
+        try (Admin admin =
+                Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()))) {
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(15));
+            while (Instant.now().isBefore(deadline)) {
+                OffsetAndMetadata offset = admin.listConsumerGroupOffsets("lottery")
+                        .partitionsToOffsetAndMetadata()
+                        .get(5, TimeUnit.SECONDS)
+                        .get(partition);
+                if (offset != null && offset.offset() >= expectedOffset) {
+                    return;
+                }
+                Thread.sleep(100);
+            }
+            fail("Replay was not acknowledged on " + partition);
+        }
+    }
 
     @Test
     void demoDrawIsRecordedAndThePrizeIsDelivered() {

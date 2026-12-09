@@ -18,6 +18,28 @@
         SELECT state FROM user_take_activity WHERE user_id = #{userId} AND take_id = #{takeId}
     </select>
 
+    <!-- Both the writer and the recovery job take this row lock before touching the participation. -->
+    <insert id="lockStockTake">
+        INSERT INTO participation_stock_guard (user_id, take_id, released)
+        VALUES (#{userId}, #{takeId}, FALSE)
+        ON DUPLICATE KEY UPDATE released = released
+    </insert>
+
+    <select id="stockTakeReleased" resultType="boolean" useCache="false">
+        SELECT released FROM participation_stock_guard
+        WHERE user_id = #{userId} AND take_id = #{takeId}
+        FOR UPDATE
+    </select>
+
+    <update id="markStockTakeReleased">
+        UPDATE participation_stock_guard SET released = TRUE
+        WHERE user_id = #{userId} AND take_id = #{takeId}
+    </update>
+
+    <delete id="deleteStockGuard">
+        DELETE FROM participation_stock_guard WHERE user_id = #{userId} AND take_id = #{takeId}
+    </delete>
+
     <select id="countTakes" resultType="long" useCache="false">
         SELECT COUNT(*) FROM user_take_activity WHERE activity_id = #{activityId}
     </select>

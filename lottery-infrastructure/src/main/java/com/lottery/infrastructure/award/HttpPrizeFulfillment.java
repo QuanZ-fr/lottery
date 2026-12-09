@@ -42,12 +42,14 @@ public class HttpPrizeFulfillment implements PrizeFulfillment {
             return;
         }
         String orderId = String.valueOf(request.orderId());
+        Object awardType =
+                properties.typeFormat() == AwardProviderProperties.TypeFormat.CODE ? type.code() : type.name();
         HttpStatusCode status = client.post()
                 .uri(properties.providerUrl())
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Idempotency-Key", "lottery-award-" + orderId)
                 .body(new ProviderRequest(
-                        orderId, request.userId(), request.awardId(), type.name(), request.awardContent()))
+                        orderId, request.userId(), request.awardId(), awardType, request.awardContent()))
                 .retrieve()
                 .toBodilessEntity()
                 .getStatusCode();
@@ -57,5 +59,5 @@ public class HttpPrizeFulfillment implements PrizeFulfillment {
     }
 
     /** Body sent to the provider. The order id is a string so that JavaScript clients keep all 64 bits. */
-    record ProviderRequest(String orderId, String userId, String awardId, String awardType, String awardContent) {}
+    record ProviderRequest(String orderId, String userId, String awardId, Object awardType, String awardContent) {}
 }

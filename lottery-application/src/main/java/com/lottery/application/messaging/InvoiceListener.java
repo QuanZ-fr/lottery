@@ -1,5 +1,6 @@
 package com.lottery.application.messaging;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.lottery.application.metrics.LotteryMetrics;
 import com.lottery.domain.award.AwardDelivery;
 import com.lottery.domain.award.DeliveryResult;
@@ -38,22 +39,37 @@ public class InvoiceListener {
     public void onInvoice(ConsumerRecord<String, String> record, Acknowledgment ack) {
         if (record.value() != null) {
             Invoice invoice = json.read(record.value(), Invoice.class);
-            if (invoice.orderId() <= 0
-                    || invoice.userId() == null
-                    || invoice.userId().isBlank()
-                    || invoice.awardId() == null) {
-                throw new IllegalArgumentException("Invoice without order, user or award");
-            }
-            // The prize is read from the order row, not from the message. The result is known once committed.
-            DeliveryResult result =
-                    orders.deliverOnce(invoice.userId(), invoice.orderId(), invoice.awardId(), delivery::deliver);
-            if (result.alreadyDelivered()) {
-                log.info("Prize of order {} was already delivered; duplicate message skipped", invoice.orderId());
-            } else {
-                metrics.prizeDelivered(result.awardType());
-                log.info("Prize of order {} delivered", invoice.orderId());
-            }
+            deliver(invoice.orderId(), invoice.userId(), invoice.awardId());
         }
         ack.acknowledge();
     }
+
+    @KafkaListener(
+            topics = Topics.LEGACY_INVOICES,
+            groupId = "lottery",
+            autoStartup = "${lottery.kafka.legacy-topics-enabled:false}")
+    public void onLegacyInvoice(ConsumerRecord<String, String> record, Acknowledgment ack) {
+        if (record.value() != null) {
+            LegacyInvoice invoice = json.read(record.value(), LegacyInvoice.class);
+            deliver(invoice.orderId(), invoice.uId(), invoice.awardId());
+        }
+        ack.acknowledge();
+    }
+
+    private void deliver(long orderId, String userId, String awardId) {
+        if (orderId <= 0 || userId == null || userId.isBlank() || awardId == null || awardId.isBlank()) {
+            throw new IllegalArgumentException("Invoice without order, user or award");
+        }
+        DeliveryResult result = orders.deliverOnce(userId, orderId, awardId, delivery::deliver);
+        if (result.alreadyDelivered()) {
+            log.info("Prize of order {} was already delivered; duplicate message skipped", orderId);
+        } else {
+            metrics.prizeDelivered(result.awardType());
+            log.info("Prize of order {} delivered", orderId);
+        }
+    }
+
+    /** Prize details are loaded from the order, including for old messages with a numeric award type. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record LegacyInvoice(long orderId, String uId, String awardId) {}
 }

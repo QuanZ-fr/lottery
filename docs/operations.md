@@ -34,6 +34,14 @@ curl http://localhost:8082/actuator/prometheus
 
 Keep the management listener reachable by probes and monitoring on the internal network.
 
+## Upgrading an existing deployment
+
+For a deployment with an old Kafka backlog, stop the old instances and set
+`LOTTERY_LEGACY_TOPICS_ENABLED=true` on the new instances. If the existing prize provider expects a
+numeric award type, also set `LOTTERY_AWARD_TYPE_FORMAT=CODE`. Watch lag for the `lottery` group on
+both old topics and check their dead-letter queues before disabling the legacy listeners. See
+[the upgrade steps](reliability.md#upgrading-an-existing-deployment).
+
 ## Keycloak
 
 Users and administrators normally get their tokens from an identity provider. Compose has a Keycloak with a

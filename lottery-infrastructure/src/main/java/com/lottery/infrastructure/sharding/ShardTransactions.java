@@ -27,6 +27,10 @@ public final class ShardTransactions {
         return in(router.locate(userId), work);
     }
 
+    public <T> T inMain(TransactionCallback<T> work) {
+        return in(null, work);
+    }
+
     public <T> T in(ShardLocation location, TransactionCallback<T> work) {
         ShardLocation previous = ShardContext.current();
         ShardContext.set(location);

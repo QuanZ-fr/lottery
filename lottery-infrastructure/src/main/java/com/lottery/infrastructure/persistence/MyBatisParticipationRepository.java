@@ -46,6 +46,19 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
     }
 
     @Override
+    public boolean settleExpiredStock(String userId, long takeId) {
+        return shards.forUser(userId, status -> {
+            participations.lockStockTake(userId, takeId);
+            if (participations.takeState(userId, takeId) != null) {
+                participations.deleteStockGuard(userId, takeId);
+                return true;
+            }
+            participations.markStockTakeReleased(userId, takeId);
+            return false;
+        });
+    }
+
+    @Override
     public long countTakes(long activityId) {
         return shards.router()
                 .databases()
@@ -63,6 +76,11 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
     public void record(NewTake take) {
         try {
             shards.forUser(take.userId(), status -> {
+                participations.lockStockTake(take.userId(), take.takeId());
+                if (participations.stockTakeReleased(take.userId(), take.takeId())) {
+                    throw new LotteryException(
+                            ErrorCode.CONCURRENT_REQUEST, "Participation stock was already returned");
+                }
                 if (take.first()) {
                     participations.insertCount(take);
                 } else if (participations.decrementLeft(take.userId(), take.activityId()) == 0) {
@@ -70,6 +88,7 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
                 }
                 // The uuid (user, activity, sequence) is unique: two requests cannot both use participation n.
                 participations.insertTake(take, take.userId() + "_" + take.activityId() + "_" + take.sequence());
+                participations.deleteStockGuard(take.userId(), take.takeId());
                 return null;
             });
         } catch (DuplicateKeyException e) {

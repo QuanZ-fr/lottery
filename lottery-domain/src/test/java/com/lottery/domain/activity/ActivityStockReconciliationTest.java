@@ -11,7 +11,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ActivityStockReconciliationTest {
@@ -26,7 +25,7 @@ class ActivityStockReconciliationTest {
         TakeRef recorded = new TakeRef("alice", 7);
         TakeRef missing = new TakeRef("bob", 8);
         when(stock.inFlightSince(activity.activityId(), now.minus(staleAfter))).thenReturn(List.of(recorded, missing));
-        when(participations.takeState("alice", 7)).thenReturn(Optional.of(TakeState.UNFINISHED));
+        when(participations.settleExpiredStock("alice", 7)).thenReturn(true);
         when(participations.countTakes(activity.activityId())).thenReturn(12L);
 
         ActivityStockReconciliation reconciliation = new ActivityStockReconciliation(
