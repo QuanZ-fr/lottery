@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="cn.itedus.lottery.infrastructure.dao.IDrawReservationDao">
-    <resultMap id="reservation" type="cn.itedus.lottery.domain.strategy.model.vo.DrawReservation">
+<mapper namespace="com.lottery.infrastructure.dao.IDrawReservationDao">
+    <resultMap id="reservation" type="com.lottery.domain.strategy.model.vo.DrawReservation">
         <constructor>
             <idArg column="id" javaType="_long"/>
             <arg column="take_id" javaType="_long"/>
             <arg column="user_id" javaType="string"/>
             <arg column="strategy_id" javaType="_long"/>
             <arg column="award_id" javaType="string"/>
-            <arg column="reservation_state" javaType="cn.itedus.lottery.domain.strategy.model.vo.DrawReservation$State"/>
+            <arg column="reservation_state" javaType="com.lottery.domain.strategy.model.vo.DrawReservation$State"/>
         </constructor>
     </resultMap>
 

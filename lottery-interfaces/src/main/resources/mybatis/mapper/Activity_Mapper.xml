@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="cn.itedus.lottery.infrastructure.dao.IActivityDao">
+<mapper namespace="com.lottery.infrastructure.dao.IActivityDao">
 
-    <resultMap id="activityMap" type="cn.itedus.lottery.infrastructure.po.Activity">
+    <resultMap id="activityMap" type="com.lottery.infrastructure.po.Activity">
         <id column="id" property="id"/>
         <result column="activity_id" property="activityId"/>
         <result column="activity_name" property="activityName"/>
@@ -19,7 +19,7 @@
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
-    <insert id="insert" parameterType="cn.itedus.lottery.infrastructure.po.Activity">
+    <insert id="insert" parameterType="com.lottery.infrastructure.po.Activity">
         INSERT INTO activity
         (activity_id, activity_name, activity_desc, begin_date_time, end_date_time,
         stock_count, stock_surplus_count, take_count, strategy_id, state, creator, create_time, update_time)
@@ -28,7 +28,7 @@
          #{stockCount}, #{stockSurplusCount}, #{takeCount}, #{strategyId}, #{state}, #{creator}, now(), now())
     </insert>
 
-    <update id="alterState" parameterType="cn.itedus.lottery.domain.activity.model.vo.AlterStateVO">
+    <update id="alterState" parameterType="com.lottery.domain.activity.model.vo.AlterStateVO">
         UPDATE activity
         SET state = #{afterState}
         WHERE activity_id = #{activityId} AND state = #{beforeState}
@@ -54,7 +54,7 @@
         LIMIT 10
     </select>
 
-    <update id="updateActivityStock" parameterType="cn.itedus.lottery.infrastructure.po.Activity">
+    <update id="updateActivityStock" parameterType="com.lottery.infrastructure.po.Activity">
         UPDATE activity SET stock_surplus_count = #{stockSurplusCount}
         WHERE activity_id = #{activityId} AND stock_surplus_count > #{stockSurplusCount}
     </update>
@@ -67,12 +67,12 @@
         </where>
     </sql>
 
-    <select id="queryActivityInfoCount" parameterType="cn.itedus.lottery.domain.activity.model.req.ActivityInfoLimitPageReq" resultType="java.lang.Long">
+    <select id="queryActivityInfoCount" parameterType="com.lottery.domain.activity.model.req.ActivityInfoLimitPageReq" resultType="java.lang.Long">
         SELECT count(*) FROM activity
         <include refid="activityFilters"/>
     </select>
 
-    <select id="queryActivityInfoList" parameterType="cn.itedus.lottery.domain.activity.model.req.ActivityInfoLimitPageReq" resultMap="activityMap">
+    <select id="queryActivityInfoList" parameterType="com.lottery.domain.activity.model.req.ActivityInfoLimitPageReq" resultMap="activityMap">
         SELECT id, activity_id, activity_name, activity_desc, begin_date_time, end_date_time,
                stock_count, stock_surplus_count, take_count, strategy_id, state, creator, create_time, update_time
         FROM activity

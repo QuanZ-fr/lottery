@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="cn.itedus.lottery.infrastructure.dao.IStrategyDao">
+<mapper namespace="com.lottery.infrastructure.dao.IStrategyDao">
 
-    <resultMap id="strategyMap" type="cn.itedus.lottery.infrastructure.po.Strategy">
+    <resultMap id="strategyMap" type="com.lottery.infrastructure.po.Strategy">
         <id column="id" property="id"/>
         <result column="strategy_id" property="strategyId"/>
         <result column="strategy_desc" property="strategyDesc"/>
@@ -14,7 +14,7 @@
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
-    <insert id="insert" parameterType="cn.itedus.lottery.infrastructure.po.Strategy">
+    <insert id="insert" parameterType="com.lottery.infrastructure.po.Strategy">
         INSERT INTO strategy(strategy_id, strategy_desc, strategy_mode, grant_type,
         grant_date, ext_info, create_time, update_time)
         VALUES(#{strategyId}, #{strategyDesc}, #{strategyMode}, #{grantType},
