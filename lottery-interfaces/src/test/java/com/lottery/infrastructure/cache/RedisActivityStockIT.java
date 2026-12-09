@@ -1,6 +1,7 @@
 package com.lottery.infrastructure.cache;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -10,6 +11,7 @@ import com.lottery.domain.activity.ActivityStock.TakeRef;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.activity.StockUsage;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -145,6 +147,30 @@ class RedisActivityStockIT {
         assertThat(stock.take(activity, third)).isEmpty();
         assertThat(redis.opsForValue().get(RedisActivityStock.usedKey(ACTIVITY)))
                 .isEqualTo("2");
+    }
+
+    @Test
+    void aUnitNoReplicaAcknowledgedIsGivenBackAndNotGranted() {
+        Activity activity = activity(1);
+        // This Redis has no replica, so WAIT never gets the acknowledgement it asks for.
+        RedisActivityStock replicated = new RedisActivityStock(
+                redis, participations, Clock.fixed(NOW, ZoneOffset.UTC), 1, Duration.ofMillis(20));
+
+        assertThatThrownBy(() -> replicated.take(activity, FIRST)).isInstanceOf(IllegalStateException.class);
+        assertThat(stock.counted(ACTIVITY)).hasValue(0);
+        assertThat(stock.take(activity, SECOND)).hasValue(0);
+    }
+
+    @Test
+    void aDiscardedCounterIsRebuiltByTheNextTake() {
+        Activity activity = activity(2);
+        assertThat(stock.take(activity, FIRST)).hasValue(1);
+        when(participations.stockUsage(ACTIVITY)).thenReturn(new StockUsage(2, List.of()));
+
+        stock.discardCounter(ACTIVITY);
+        assertThat(stock.counted(ACTIVITY)).isEmpty();
+        assertThat(stock.take(activity, SECOND)).isEmpty();
+        assertThat(stock.counted(ACTIVITY)).hasValue(2);
     }
 
     private Activity activity(int totalStock) {

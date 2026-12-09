@@ -1,7 +1,9 @@
 package com.lottery.domain.activity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -11,31 +13,57 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 
 class ActivityStockReconciliationTest {
+
+    private static final Instant NOW = Instant.parse("2027-01-01T10:00:00Z");
+    private static final Duration STALE_AFTER = Duration.ofMinutes(10);
+
+    private final ActivityRepository activities = mock(ActivityRepository.class);
+    private final ParticipationRepository participations = mock(ParticipationRepository.class);
+    private final ActivityStock stock = mock(ActivityStock.class);
+    private final Activity activity = Activities.running();
+    private final ActivityStockReconciliation reconciliation = new ActivityStockReconciliation(
+            activities, participations, stock, Clock.fixed(NOW, ZoneOffset.UTC), STALE_AFTER);
+
     @Test
     void confirmsRecordedTakesReleasesMissingOnesAndRefreshesTheDisplay() {
-        ActivityRepository activities = mock(ActivityRepository.class);
-        ParticipationRepository participations = mock(ParticipationRepository.class);
-        ActivityStock stock = mock(ActivityStock.class);
-        Instant now = Instant.parse("2027-01-01T10:00:00Z");
-        Duration staleAfter = Duration.ofMinutes(10);
-        Activity activity = Activities.running();
         TakeRef recorded = new TakeRef("alice", 7);
         TakeRef missing = new TakeRef("bob", 8);
-        when(stock.inFlightSince(activity.activityId(), now.minus(staleAfter))).thenReturn(List.of(recorded, missing));
+        when(stock.inFlightSince(activity.activityId(), NOW.minus(STALE_AFTER))).thenReturn(List.of(recorded, missing));
         when(participations.settleExpiredStock("alice", 7)).thenReturn(true);
         when(participations.countTakes(activity.activityId())).thenReturn(12L);
-
-        ActivityStockReconciliation reconciliation = new ActivityStockReconciliation(
-                activities, participations, stock, Clock.fixed(now, ZoneOffset.UTC), staleAfter);
+        when(stock.counted(activity.activityId())).thenReturn(OptionalLong.of(13));
 
         int remaining = activity.stockCount() - 12;
         assertThat(reconciliation.reconcile(activity))
-                .isEqualTo(new ActivityStockReconciliation.Result(1, 1, remaining));
+                .isEqualTo(new ActivityStockReconciliation.Result(1, 1, 0, false, remaining));
         verify(stock).confirm(activity.activityId(), recorded);
         verify(stock).giveBack(activity.activityId(), missing);
         verify(activities).storeStockSurplus(activity.activityId(), remaining);
+        verify(stock, never()).discardCounter(anyLong());
+    }
+
+    @Test
+    void releasesHoldsOfRequestsThatStoppedBeforeRedisCountedTheirUnit() {
+        TakeRef orphan = new TakeRef("carol", 9);
+        when(participations.staleHolds(activity.activityId(), STALE_AFTER)).thenReturn(List.of(orphan));
+        when(stock.counted(activity.activityId())).thenReturn(OptionalLong.empty());
+
+        assertThat(reconciliation.reconcile(activity).holdsReleased()).isEqualTo(1);
+        verify(participations).settleExpiredStock("carol", 9);
+        verify(stock).giveBack(activity.activityId(), orphan);
+    }
+
+    @Test
+    void dropsACounterThatCountsFewerUnitsThanTheRecordedParticipations() {
+        // For example Redis failed over to a replica that missed the last takes.
+        when(participations.countTakes(activity.activityId())).thenReturn(2L);
+        when(stock.counted(activity.activityId())).thenReturn(OptionalLong.of(1));
+
+        assertThat(reconciliation.reconcile(activity).counterDiscarded()).isTrue();
+        verify(stock).discardCounter(activity.activityId());
     }
 }

@@ -12,6 +12,7 @@ import com.lottery.domain.shared.LotteryException;
 import com.lottery.infrastructure.persistence.mapper.ParticipationMapper;
 import com.lottery.infrastructure.persistence.row.RecordedTakeRow;
 import com.lottery.infrastructure.sharding.ShardTransactions;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -75,6 +76,18 @@ public class MyBatisParticipationRepository implements ParticipationRepository {
             participations.dropStockHold(userId, takeId);
             return null;
         });
+    }
+
+    @Override
+    public List<TakeRef> staleHolds(long activityId, Duration olderThan) {
+        return shards.router()
+                .databases()
+                .flatMap(database ->
+                        shards
+                                .in(database, status -> participations.staleHolds(activityId, olderThan.toSeconds()))
+                                .stream())
+                .map(held -> new TakeRef(held.userId(), held.takeId()))
+                .toList();
     }
 
     @Override

@@ -4,17 +4,28 @@ import com.lottery.domain.activity.Activity;
 import com.lottery.domain.activity.ActivityStock;
 import com.lottery.domain.activity.ParticipationRepository;
 import com.lottery.domain.activity.StockUsage;
+import io.lettuce.core.ScriptOutputType;
+import io.lettuce.core.cluster.api.async.RedisClusterAsyncCommands;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -44,6 +55,8 @@ public class RedisActivityStock implements ActivityStock {
     private static final int MAX_REBUILD_ATTEMPTS = 3;
     /** A rebuild reading the shards for longer than this is discarded and started again. */
     private static final Duration REBUILD_TICKET_TTL = Duration.ofMinutes(1);
+
+    private static final Duration REPLICATED_TAKE_TIMEOUT = Duration.ofSeconds(2);
 
     private static final RedisScript<Long> TAKE = RedisScript.of("""
             local used = redis.call('GET', KEYS[1])
@@ -105,10 +118,30 @@ public class RedisActivityStock implements ActivityStock {
     private final ParticipationRepository participations;
     private final Clock clock;
 
+    private final int minReplicaAcks;
+    private final Duration replicaAckTimeout;
+
+    /** Without replica acknowledgements: a single Redis, as in tests and local Compose. */
     public RedisActivityStock(StringRedisTemplate redis, ParticipationRepository participations, Clock clock) {
+        this(redis, participations, clock, 0, Duration.ofMillis(100));
+    }
+
+    /**
+     * @param minReplicaAcks replicas that must hold a taken unit before it is granted (Redis {@code WAIT}). With
+     *     replicas, set it to their number: a failover then promotes a replica that has every granted unit.
+     */
+    @Autowired
+    public RedisActivityStock(
+            StringRedisTemplate redis,
+            ParticipationRepository participations,
+            Clock clock,
+            @Value("${lottery.stock.min-replica-acks:0}") int minReplicaAcks,
+            @Value("${lottery.stock.replica-ack-timeout:100ms}") Duration replicaAckTimeout) {
         this.redis = redis;
         this.participations = participations;
         this.clock = clock;
+        this.minReplicaAcks = minReplicaAcks;
+        this.replicaAckTimeout = replicaAckTimeout;
     }
 
     @Override
@@ -157,6 +190,17 @@ public class RedisActivityStock implements ActivityStock {
     }
 
     @Override
+    public OptionalLong counted(long activityId) {
+        String used = redis.opsForValue().get(usedKey(activityId));
+        return used == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(used));
+    }
+
+    @Override
+    public void discardCounter(long activityId) {
+        redis.delete(List.of(usedKey(activityId), inFlightKey(activityId), rebuildKey(activityId)));
+    }
+
+    @Override
     public void confirm(long activityId, TakeRef take) {
         try {
             redis.opsForZSet().remove(inFlightKey(activityId), member(take));
@@ -180,14 +224,60 @@ public class RedisActivityStock implements ActivityStock {
     }
 
     private long runTake(Activity activity, TakeRef take) {
-        Long result = redis.execute(
-                TAKE,
-                List.of(usedKey(activity.activityId()), inFlightKey(activity.activityId())),
-                String.valueOf(activity.stockCount()),
-                member(take),
-                String.valueOf(clock.millis()),
-                String.valueOf(ttl(activity).toSeconds()));
+        List<String> keys = List.of(usedKey(activity.activityId()), inFlightKey(activity.activityId()));
+        String[] args = {
+            String.valueOf(activity.stockCount()),
+            member(take),
+            String.valueOf(clock.millis()),
+            String.valueOf(ttl(activity).toSeconds())
+        };
+        if (minReplicaAcks > 0) {
+            return takeReplicated(activity.activityId(), take, keys, args);
+        }
+        Long result = redis.execute(TAKE, keys, (Object[]) args);
         return result == null ? MISSING : result;
+    }
+
+    /**
+     * Redis replicates asynchronously: a failover can promote a replica that misses the latest takes, and its
+     * counter would grant those units again. So the take is followed by WAIT, which returns once enough
+     * replicas have the writes of its connection: both run on the same connection.
+     */
+    @SuppressWarnings("unchecked")
+    private long takeReplicated(long activityId, TakeRef take, List<String> keys, String[] args) {
+        long[] result = redis.execute((RedisCallback<long[]>) connection -> {
+            var commands = (RedisClusterAsyncCommands<byte[], byte[]>) connection.getNativeConnection();
+            try {
+                Long remaining = commands.<Long>eval(
+                                TAKE.getScriptAsString().getBytes(StandardCharsets.UTF_8),
+                                ScriptOutputType.INTEGER,
+                                keys.stream().map(RedisActivityStock::bytes).toArray(byte[][]::new),
+                                Arrays.stream(args)
+                                        .map(RedisActivityStock::bytes)
+                                        .toArray(byte[][]::new))
+                        .get(REPLICATED_TAKE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                if (remaining == null || remaining < 0) {
+                    return new long[] {remaining == null ? MISSING : remaining, minReplicaAcks};
+                }
+                Long acknowledged = commands.waitForReplication(minReplicaAcks, replicaAckTimeout.toMillis())
+                        .get(REPLICATED_TAKE_TIMEOUT.plus(replicaAckTimeout).toMillis(), TimeUnit.MILLISECONDS);
+                return new long[] {remaining, acknowledged == null ? 0 : acknowledged};
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while taking stock of activity " + activityId, e);
+            } catch (ExecutionException | TimeoutException e) {
+                throw new IllegalStateException("Cannot take stock of activity " + activityId, e);
+            }
+        });
+        if (result[1] < minReplicaAcks) {
+            giveBack(activityId, take);
+            throw new IllegalStateException("Stock unit of activity " + activityId + " not replicated in time");
+        }
+        return result[0];
+    }
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
     }
 
     /** Kept until one day after the activity ends, then Redis drops it. */

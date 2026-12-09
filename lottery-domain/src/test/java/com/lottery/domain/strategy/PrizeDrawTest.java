@@ -38,6 +38,24 @@ class PrizeDrawTest {
     }
 
     @Test
+    void anAwardThatRanOutMeanwhileIsDrawnAgainOnlyWhenRatesAreShared() {
+        List<StrategyAward> awards = List.of(
+                new StrategyAward("a", "A", 5, 5, new BigDecimal("0.5")),
+                new StrategyAward("b", "B", 5, 5, new BigDecimal("0.5")));
+        when(strategies.find(1L))
+                .thenReturn(Optional.of(new Strategy(1L, "", StrategyMode.OVERALL, GrantType.IMMEDIATE, null, awards)));
+        when(strategies.find(3L))
+                .thenReturn(Optional.of(new Strategy(3L, "", StrategyMode.SINGLE, GrantType.IMMEDIATE, null, awards)));
+        when(strategies.awardsOutOfStock(1L)).thenReturn(Set.of());
+
+        for (int i = 0; i < 100; i++) {
+            assertThat(draw.selectAward(1L, Set.of("a"))).contains("b");
+        }
+        // Each SINGLE award has its own chance: drawing one that ran out wins nothing.
+        assertThat(draw.selectAward(3L, Set.of("a"))).isEmpty();
+    }
+
+    @Test
     void unknownStrategyIsAnError() {
         when(strategies.find(2L)).thenReturn(Optional.empty());
 

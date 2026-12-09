@@ -4,10 +4,11 @@ import com.lottery.domain.strategy.DrawReservation;
 import com.lottery.domain.strategy.DrawReservationRepository;
 import com.lottery.infrastructure.persistence.mapper.DrawReservationMapper;
 import com.lottery.infrastructure.persistence.mapper.StrategyMapper;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,7 +29,7 @@ public class MyBatisDrawReservationRepository implements DrawReservationReposito
 
     @Override
     public DrawReservation reserve(
-            long takeId, String userId, long strategyId, Supplier<Optional<String>> selectAward) {
+            long takeId, String userId, long strategyId, Function<Set<String>, Optional<String>> selectAward) {
         return transaction.execute(status -> {
             // Insert-if-absent then lock: concurrent requests for one take queue on the same row.
             reservations.create(takeId, userId, strategyId);
@@ -39,14 +40,27 @@ public class MyBatisDrawReservationRepository implements DrawReservationReposito
             if (reservation.state() != DrawReservation.State.PREPARING) {
                 return reservation;
             }
-            String awardId = selectAward
-                    .get()
-                    .filter(award -> strategies.deductStock(strategyId, award) == 1)
-                    .orElse(null);
+            String awardId = takeAwardStock(strategyId, selectAward);
             reservations.saveDecision(reservation.id(), awardId);
             return new DrawReservation(
                     reservation.id(), takeId, userId, strategyId, awardId, DrawReservation.State.PENDING);
         });
+    }
+
+    /** The award whose stock was taken, or null; each award that ran out meanwhile is drawn at most once. */
+    private String takeAwardStock(long strategyId, Function<Set<String>, Optional<String>> selectAward) {
+        Set<String> soldOutMeanwhile = new HashSet<>();
+        Optional<String> award = selectAward.apply(Set.of());
+        while (award.isPresent()) {
+            if (strategies.deductStock(strategyId, award.get()) == 1) {
+                return award.get();
+            }
+            if (!soldOutMeanwhile.add(award.get())) {
+                return null;
+            }
+            award = selectAward.apply(Set.copyOf(soldOutMeanwhile));
+        }
+        return null;
     }
 
     @Override

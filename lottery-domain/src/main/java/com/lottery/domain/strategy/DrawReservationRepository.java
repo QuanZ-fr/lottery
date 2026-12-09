@@ -2,8 +2,8 @@ package com.lottery.domain.strategy;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 /**
  * Keeps award stock and draw results consistent across the main database and the user shards without a
@@ -28,9 +28,12 @@ public interface DrawReservationRepository {
 
     /**
      * Returns the reservation of the take, creating it if needed. On creation {@code selectAward} runs and the
-     * chosen award's stock is taken, all in one transaction, so a take never takes stock twice.
+     * chosen award's stock is taken, all in one transaction, so a take never takes stock twice. If another draw
+     * took the last unit of the chosen award meanwhile, {@code selectAward} runs again with the awards that ran
+     * out this way, until it picks an award with stock or nothing.
      */
-    DrawReservation reserve(long takeId, String userId, long strategyId, Supplier<Optional<String>> selectAward);
+    DrawReservation reserve(
+            long takeId, String userId, long strategyId, Function<Set<String>, Optional<String>> selectAward);
 
     /**
      * Locks the reservation and calls {@code recordResult} to write the user's shard. {@link Outcome#RELEASED}

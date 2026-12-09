@@ -20,4 +20,17 @@ public enum GrantState {
     public int code() {
         return code;
     }
+
+    /** Orders of earlier versions can have no state: they are waiting. */
+    public static GrantState fromCode(Integer code) {
+        if (code == null) {
+            return WAITING;
+        }
+        for (GrantState state : values()) {
+            if (state.code == code) {
+                return state;
+            }
+        }
+        throw new IllegalArgumentException("Unknown grant state " + code);
+    }
 }

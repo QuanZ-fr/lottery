@@ -34,7 +34,8 @@ Docker
 - **Activity stock.** Each request records a hold in its user shard, then Redis atomically reserves a unit.
   A scheduled job settles stale units under the same shard lock used by the participation writer and
   refreshes the database display. If the Redis counter is lost, it is rebuilt from recorded participations
-  plus open holds, so requests in progress still count.
+  plus open holds, so requests in progress still count. Takes can wait for Redis replicas, and the job drops a
+  counter that counts fewer units than the records (an old replica after a failover).
 - **Idempotent draws.** Send a unique `Idempotency-Key` for each intended draw. A retry of a recorded draw
   resumes it or returns its existing result.
 - **Sharding.** Participations and orders are split over 2 user databases × 4 tables, routed by a hash of the
@@ -106,7 +107,8 @@ To use real identity-provider tokens instead, see [Keycloak](docs/operations.md#
 | `GET` | `/api/v1/admin/activities` | `lottery-admin` | Search by id, name, creator, paged |
 | `GET` | `/api/v1/admin/activities/{id}` | `lottery-admin` | Read one activity |
 | `POST` | `/api/v1/admin/activities/{id}/actions/{action}` | `lottery-admin` | `submit`, `approve`, `reject`, `withdraw`, `start`, `close`, `open` |
-| `GET` | `/api/v1/admin/orders/held` | `lottery-admin` | Orders waiting for an operator: manual grants and given-up deliveries |
+| `GET` | `/api/v1/admin/orders/held?after=&size=` | `lottery-admin` | Orders waiting for an operator (manual grants, given-up deliveries), paged by order id |
+| `GET` | `/api/v1/admin/orders/{orderId}?userId=` | `lottery-admin` | One order of a user and its delivery state |
 | `POST` | `/api/v1/admin/orders/release` | `lottery-admin` | Send a held order again (`202`); body `{"userId": "...", "orderId": "..."}` |
 | `GET` | `/ops/api/activities` | operator (HTTP Basic) | Operations console search |
 
@@ -164,6 +166,7 @@ Approved activities start and end on their own: a ShedLock job applies `start` /
 | `LOTTERY_AWARD_PROVIDER_URL` | – | Prize provider endpoint |
 | `LOTTERY_AWARD_SIMULATION_ENABLED` | `false` | Fake deliveries when no provider is set (local only) |
 | `LOTTERY_DEMO_DATA` | `false` | Load the demo activities |
+| `LOTTERY_STOCK_MIN_REPLICA_ACKS` | `0` | Redis replicas that must hold a taken stock unit before it is granted; set it to the replica count |
 | `MANAGEMENT_PORT` | `8082` | Health, info and Prometheus listener. Keep it on your internal network. |
 | `LOTTERY_OPS_ENABLED`, `_USERNAME`, `_PASSWORD` | disabled | Operations console |
 | `TRACING_EXPORT_ENABLED`, `OTLP_TRACING_ENDPOINT` | off | Send traces to an OpenTelemetry collector |

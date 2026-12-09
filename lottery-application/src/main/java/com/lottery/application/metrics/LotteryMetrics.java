@@ -74,6 +74,11 @@ public class LotteryMetrics {
         registry.counter("lottery.invoices.held").increment(count);
     }
 
+    /** A stale stock counter was found and dropped: Redis lost acknowledged writes. Alert on any. */
+    public void stockCounterDiscarded() {
+        registry.counter("lottery.stock.counter.discarded").increment();
+    }
+
     public void stockUnitsSettled(int confirmed, int givenBack) {
         registry.counter("lottery.stock.units.settled", "result", "confirmed").increment(confirmed);
         registry.counter("lottery.stock.units.settled", "result", "given_back").increment(givenBack);

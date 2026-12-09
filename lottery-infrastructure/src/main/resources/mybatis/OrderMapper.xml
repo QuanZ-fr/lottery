@@ -82,7 +82,8 @@
 
     <!-- After Kafka acknowledged the resend; only resends that reached the consumer count toward holding. -->
     <update id="countResend">
-        UPDATE user_strategy_export SET delivery_resends = delivery_resends + 1
+        UPDATE user_strategy_export
+        SET delivery_resends = delivery_resends + 1, update_time = CURRENT_TIMESTAMP(3)
         WHERE user_id = #{userId} AND order_id = #{orderId}
     </update>
 
@@ -91,10 +92,10 @@
         WHERE user_id = #{userId} AND order_id = #{orderId}
     </update>
 
-    <select id="heldInvoices" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
+    <select id="heldOrders" resultType="com.lottery.infrastructure.persistence.row.OrderRow" useCache="false">
         SELECT <include refid="orderColumns"/> FROM user_strategy_export
-        WHERE grant_state = 2
-        ORDER BY update_time, id
+        WHERE grant_state = 2 AND order_id &gt; #{afterOrderId}
+        ORDER BY order_id
         LIMIT #{limit}
     </select>
 

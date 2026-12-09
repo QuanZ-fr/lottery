@@ -73,6 +73,18 @@ class ActivityAdminControllerTest {
     RedisRateLimiter limiter;
 
     @Test
+    void nullAwardsAreRejectedAsInvalidInput() throws Exception {
+        String withNullAward = NEW_ACTIVITY.formatted("0.25").replace("\"awards\": [", "\"awards\": [null, ");
+
+        mvc.perform(post("/api/v1/admin/activities")
+                        .header("Authorization", ADMIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(withNullAward))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(activities);
+    }
+
+    @Test
     void adminCreatesAnActivity() throws Exception {
         when(activities.create(any()))
                 .thenAnswer(call -> call.<NewActivity>getArgument(0).activity());

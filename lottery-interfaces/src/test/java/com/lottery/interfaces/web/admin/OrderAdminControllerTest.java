@@ -12,8 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.lottery.application.award.OrderAdminService;
-import com.lottery.domain.award.AwardType;
-import com.lottery.domain.award.Invoice;
+import com.lottery.domain.award.GrantState;
+import com.lottery.domain.award.OrderView;
 import com.lottery.domain.shared.ErrorCode;
 import com.lottery.domain.shared.LotteryException;
 import com.lottery.infrastructure.cache.RedisRateLimiter;
@@ -45,14 +45,35 @@ class OrderAdminControllerTest {
     RedisRateLimiter limiter;
 
     @Test
-    void listsHeldOrdersWithStringIds() throws Exception {
-        when(orders.held())
-                .thenReturn(List.of(new Invoice(ORDER, "alice", "S-1", AwardType.COUPON, "Voucher", "10 EUR")));
+    void pagesHeldOrdersByOrderId() throws Exception {
+        when(orders.held(0, 1)).thenReturn(List.of(held(ORDER)));
+        when(orders.held(ORDER, 1)).thenReturn(List.of());
 
-        mvc.perform(get("/api/v1/admin/orders/held").header("Authorization", ADMIN))
+        mvc.perform(get("/api/v1/admin/orders/held?size=1").header("Authorization", ADMIN))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].orderId").value(String.valueOf(ORDER)))
-                .andExpect(jsonPath("$[0].awardType").value("COUPON"));
+                .andExpect(jsonPath("$.items[0].orderId").value(String.valueOf(ORDER)))
+                .andExpect(jsonPath("$.items[0].awardType").value("COUPON"))
+                .andExpect(jsonPath("$.nextAfter").value(String.valueOf(ORDER)));
+        mvc.perform(get("/api/v1/admin/orders/held?size=1&after=" + ORDER).header("Authorization", ADMIN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.nextAfter").doesNotExist());
+        mvc.perform(get("/api/v1/admin/orders/held?size=500").header("Authorization", ADMIN))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void findsOneOrderOfAUser() throws Exception {
+        when(orders.find("alice", ORDER)).thenReturn(held(ORDER));
+
+        mvc.perform(get("/api/v1/admin/orders/" + ORDER + "?userId=alice").header("Authorization", ADMIN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.grantState").value("HELD"))
+                .andExpect(jsonPath("$.deliveryResends").value(5));
+    }
+
+    private static OrderView held(long orderId) {
+        return new OrderView(orderId, "alice", "S-1", "Voucher", "COUPON", GrantState.HELD, 5);
     }
 
     @Test

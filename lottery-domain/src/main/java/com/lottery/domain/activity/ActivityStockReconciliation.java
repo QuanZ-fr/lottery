@@ -4,6 +4,7 @@ import com.lottery.domain.activity.ActivityStock.TakeRef;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.OptionalLong;
 
 /**
  * Repairs what the live stock counter cannot repair itself:
@@ -11,6 +12,10 @@ import java.time.Instant;
  * <ul>
  *   <li>units left in flight by a process that stopped between taking the unit and recording the participation:
  *       confirmed if the participation exists, given back otherwise;
+ *   <li>holds left by a process that stopped before Redis counted the unit, which a counter rebuild would
+ *       otherwise count as used: released;
+ *   <li>a stale counter, for example after a Redis failover to a replica that missed the latest takes: it can
+ *       never count fewer units than the participations recorded, so if it does it is dropped and rebuilt;
  *   <li>the remaining stock shown in the database, recomputed from the participations actually recorded.
  * </ul>
  *
@@ -40,7 +45,8 @@ public final class ActivityStockReconciliation {
     }
 
     /** What one reconciliation did. */
-    public record Result(int confirmed, int givenBack, int remainingStock) {}
+    public record Result(
+            int confirmed, int givenBack, int holdsReleased, boolean counterDiscarded, int remainingStock) {}
 
     public Result reconcile(Activity activity) {
         long activityId = activity.activityId();
@@ -56,9 +62,25 @@ public final class ActivityStockReconciliation {
                 givenBack++;
             }
         }
+        int holdsReleased = 0;
+        for (TakeRef hold : participations.staleHolds(activityId, staleAfter)) {
+            if (participations.settleExpiredStock(hold.userId(), hold.takeId())) {
+                stock.confirm(activityId, hold);
+            } else {
+                // Does nothing unless Redis counted the unit after all.
+                stock.giveBack(activityId, hold);
+                holdsReleased++;
+            }
+        }
+        // Read the records first: a healthy counter counts at least every take recorded before it is read.
         long used = participations.countTakes(activityId);
+        OptionalLong counted = stock.counted(activityId);
+        boolean counterDiscarded = counted.isPresent() && counted.getAsLong() < used;
+        if (counterDiscarded) {
+            stock.discardCounter(activityId);
+        }
         int remaining = (int) Math.max(0, activity.stockCount() - used);
         activities.storeStockSurplus(activityId, remaining);
-        return new Result(confirmed, givenBack, remaining);
+        return new Result(confirmed, givenBack, holdsReleased, counterDiscarded, remaining);
     }
 }

@@ -4,8 +4,10 @@ import com.lottery.domain.award.Award;
 import com.lottery.domain.award.AwardType;
 import com.lottery.domain.award.GrantState;
 import com.lottery.domain.award.Invoice;
+import com.lottery.domain.award.OrderView;
 import com.lottery.domain.strategy.GrantType;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 
 /**
  * The part of a {@code user_strategy_export} row needed to deliver its prize. Rows of earlier versions can have
@@ -35,6 +37,16 @@ public record OrderRow(
                 && grantDate != null
                 && grantDate.isAfter(now);
         return !held && !scheduledLater;
+    }
+
+    public boolean knownAwardType() {
+        return Arrays.stream(AwardType.values()).anyMatch(type -> type.code() == awardType);
+    }
+
+    public OrderView toView() {
+        String type = knownAwardType() ? AwardType.fromCode(awardType).name() : "UNKNOWN(" + awardType + ")";
+        return new OrderView(
+                orderId, userId, awardId, awardName, type, GrantState.fromCode(grantState), deliveryResends);
     }
 
     public Award toAward() {

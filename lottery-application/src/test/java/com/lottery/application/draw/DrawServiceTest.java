@@ -42,8 +42,8 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -252,7 +252,7 @@ class DrawServiceTest {
         DrawReservation reservation =
                 new DrawReservation(1L, TAKE, USER, STRATEGY, awardId, DrawReservation.State.PENDING);
         when(reservations.reserve(eq(TAKE), eq(USER), eq(STRATEGY), any())).thenAnswer(call -> {
-            ((Supplier<Optional<String>>) call.getArgument(3)).get();
+            ((Function<Set<String>, Optional<String>>) call.getArgument(3)).apply(Set.of());
             return reservation;
         });
         when(reservations.settle(eq(1L), any()))
