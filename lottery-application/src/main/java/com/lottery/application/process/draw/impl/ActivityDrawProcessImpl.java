@@ -32,9 +32,6 @@ import org.springframework.stereotype.Service;
 import jakarta.annotation.Resource;
 import java.util.Map;
 
-/**
- * 活动抽奖流程编排
- */
 @Service
 public class ActivityDrawProcessImpl implements IActivityDrawProcess {
 
@@ -63,20 +60,20 @@ public class ActivityDrawProcessImpl implements IActivityDrawProcess {
 
     @Override
     public DrawProcessResult doDrawProcess(DrawProcessReq req) {
-        // 1. 领取活动
+        // 1. Take part in the activity
         PartakeResult partakeResult = activityPartake.doPartake(new PartakeReq(req.getuId(), req.getActivityId()));
         if (!Constants.ResponseCode.SUCCESS.getCode().equals(partakeResult.getCode()) && !Constants.ResponseCode.NOT_CONSUMED_TAKE.getCode().equals(partakeResult.getCode())) {
             return new DrawProcessResult(partakeResult.getCode(), partakeResult.getInfo());
         }
 
-        // 2. 首次成功领取活动，发送 MQ 消息
+        // 2. First successful participation: publish it to sync the stored stock
         if (Constants.ResponseCode.SUCCESS.getCode().equals(partakeResult.getCode())) {
             ActivityPartakeRecordVO activityPartakeRecord = new ActivityPartakeRecordVO();
             activityPartakeRecord.setuId(req.getuId());
             activityPartakeRecord.setActivityId(req.getActivityId());
             activityPartakeRecord.setStockCount(partakeResult.getStockCount());
             activityPartakeRecord.setStockSurplusCount(partakeResult.getStockSurplusCount());
-            // 发送 MQ 消息
+            // Publish the participation so the stored stock is synced asynchronously
             kafkaProducer.sendLotteryActivityPartakeRecord(activityPartakeRecord);
         }
 
@@ -123,14 +120,14 @@ public class ActivityDrawProcessImpl implements IActivityDrawProcess {
 
     @Override
     public RuleQuantificationCrowdResult doRuleQuantificationCrowd(DecisionMatterReq req) {
-        // 1. 量化决策
+        // 1. Run the rule tree
         EngineResult engineResult = engineFilter.process(req);
 
         if (!engineResult.isSuccess()) {
             return new RuleQuantificationCrowdResult(Constants.ResponseCode.RULE_ERR.getCode(), Constants.ResponseCode.RULE_ERR.getInfo());
         }
 
-        // 2. 封装结果
+        // 2. Build the result
         RuleQuantificationCrowdResult ruleQuantificationCrowdResult = new RuleQuantificationCrowdResult(Constants.ResponseCode.SUCCESS.getCode(), Constants.ResponseCode.SUCCESS.getInfo());
         ruleQuantificationCrowdResult.setActivityId(Long.valueOf(engineResult.getNodeValue()));
 

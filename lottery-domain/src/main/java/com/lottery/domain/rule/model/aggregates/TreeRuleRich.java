@@ -5,14 +5,9 @@ import com.lottery.domain.rule.model.vo.TreeRootVO;
 
 import java.util.Map;
 
-/**
- * 规则树聚合
- */
 public class TreeRuleRich {
 
-    /** 树根信息 */
     private TreeRootVO treeRoot;
-    /** 树节点ID -> 子节点 */
     private Map<Long, TreeNodeVO> treeNodeMap;
 
     public TreeRootVO getTreeRoot() {

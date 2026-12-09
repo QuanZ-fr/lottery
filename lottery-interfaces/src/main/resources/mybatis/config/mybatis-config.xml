@@ -3,7 +3,7 @@
         PUBLIC "-//mybatis.org//DTD Config 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-config.dtd">
 <configuration>
-    <!-- 暂时未使用 文档：https://mybatis.org/mybatis-3/zh/configuration.html#typeAliases -->
+    <!-- Unused for now: https://mybatis.org/mybatis-3/configuration.html#typeAliases -->
     <typeAliases>
         <package name="com.lottery.infrastructure.po.Activity"/>
     </typeAliases>

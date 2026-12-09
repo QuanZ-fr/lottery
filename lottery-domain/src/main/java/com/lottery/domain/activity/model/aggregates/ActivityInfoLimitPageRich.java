@@ -4,9 +4,6 @@ import com.lottery.domain.activity.model.vo.ActivityVO;
 
 import java.util.List;
 
-/**
- * 活动分页查询聚合对象
- */
 public class ActivityInfoLimitPageRich {
 
     private Long count;

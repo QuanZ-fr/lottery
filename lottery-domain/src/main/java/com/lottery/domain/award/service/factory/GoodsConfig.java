@@ -12,12 +12,8 @@ import jakarta.annotation.Resource;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 各类发奖奖品配置类
- */
 public class GoodsConfig {
 
-    /** 奖品发放策略组 */
     protected static Map<Integer, IDistributionGoods> goodsMap = new ConcurrentHashMap<>();
 
     @Resource

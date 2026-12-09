@@ -6,9 +6,6 @@ import com.lottery.domain.activity.repository.IActivityRepository;
 
 import jakarta.annotation.Resource;
 
-/**
- * 活动领取模操作，一些通用的数据服务
- */
 public class ActivityPartakeSupport {
 
     @Resource

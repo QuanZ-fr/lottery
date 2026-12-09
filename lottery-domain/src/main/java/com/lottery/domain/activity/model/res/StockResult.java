@@ -2,18 +2,9 @@ package com.lottery.domain.activity.model.res;
 
 import com.lottery.common.Result;
 
-/**
- * 库存处理结果
- */
 public class StockResult extends Result {
 
-    /**
-     * 库存 Key
-     */
     private String stockKey;
-    /**
-     * activity 库存剩余
-     */
     private Integer stockSurplusCount;
 
     public StockResult(String code, String info) {

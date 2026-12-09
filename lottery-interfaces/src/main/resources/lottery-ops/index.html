@@ -1,47 +1,47 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>活动管理 · BigLottery</title>
+  <title>Activities · Lottery</title>
   <link rel="stylesheet" href="assets/ops.css">
   <script src="assets/ops.js" defer></script>
 </head>
 <body>
-  <header class="topbar"><span class="brand">BigLottery</span><span>运营后台</span></header>
+  <header class="topbar"><span class="brand">Lottery</span><span>Operations</span></header>
   <main>
-    <h1>活动管理</h1>
-    <form id="filters" aria-label="筛选活动">
-      <label>活动 ID<input name="activityId" inputmode="numeric" pattern="[0-9]+" maxlength="19" placeholder="输入活动 ID"></label>
-      <label>活动名称<input name="activityName" maxlength="64" placeholder="输入完整名称"></label>
-      <label>创建人<input name="creator" maxlength="64" placeholder="输入创建人"></label>
+    <h1>Activities</h1>
+    <form id="filters" aria-label="Filter activities">
+      <label>Activity ID<input name="activityId" inputmode="numeric" pattern="[0-9]+" maxlength="19" placeholder="Activity ID"></label>
+      <label>Name<input name="activityName" maxlength="64" placeholder="Exact name"></label>
+      <label>Creator<input name="creator" maxlength="64" placeholder="Creator"></label>
       <div class="actions">
-        <button type="submit">查询</button>
-        <button type="reset" class="secondary">重置</button>
+        <button type="submit">Search</button>
+        <button type="reset" class="secondary">Reset</button>
       </div>
     </form>
     <section class="results" aria-labelledby="results-heading">
       <div class="results-heading">
-        <h2 id="results-heading">活动列表</h2>
-        <span class="help">库存为数据库记录</span>
+        <h2 id="results-heading">Results</h2>
+        <span class="help">Stock as stored in the database</span>
       </div>
       <p id="status" role="status" aria-live="polite" hidden></p>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="活动数据表">
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Activity table">
         <table>
           <thead><tr>
-            <th scope="col">活动名称</th><th scope="col">状态</th><th scope="col">剩余 / 总库存</th>
-            <th scope="col">活动时间</th><th scope="col">创建人</th>
+            <th scope="col">Name</th><th scope="col">State</th><th scope="col">Left / total stock</th>
+            <th scope="col">Dates</th><th scope="col">Creator</th>
           </tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <nav class="pagination" aria-label="结果分页">
+      <nav class="pagination" aria-label="Pagination">
         <span id="summary"></span>
-        <label>每页
+        <label>Per page
           <select id="size"><option>10</option><option selected>20</option><option>50</option></select>
         </label>
-        <button id="prev" class="secondary" disabled>上一页</button>
-        <button id="next" class="secondary" disabled>下一页</button>
+        <button id="prev" class="secondary" disabled>Previous</button>
+        <button id="next" class="secondary" disabled>Next</button>
       </nav>
     </section>
   </main>

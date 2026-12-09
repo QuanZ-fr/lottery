@@ -30,7 +30,7 @@ public class ShardingConfiguration {
     public ShardRoutingDataSource dataSource(ShardingProperties properties) {
         HikariDataSource main = pool("lottery-main", properties.main());
         List<HikariDataSource> shards = IntStream.range(0, properties.shards().size())
-                .mapToObj(i -> pool("lottery-db%02d".formatted(i + 1), properties.shards().get(i)))
+                .mapToObj(i -> pool("lottery-db%02d".formatted(i + 1), properties.shards().get(i).orCredentialsOf(properties.main())))
                 .toList();
         if (properties.migrate()) {
             if (properties.demoData()) {

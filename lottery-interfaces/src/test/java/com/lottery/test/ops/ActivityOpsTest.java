@@ -90,15 +90,15 @@ class ActivityOpsTest {
             IActivityDeployProcess activities = context.getBean(IActivityDeployProcess.class);
             ActivityVO row = new ActivityVO();
             row.setActivityId(9007199254740993L);
-            row.setActivityName("积分抽奖");
-            row.setCreator("运营组");
+            row.setActivityName("Tirage d'été");
+            row.setCreator("Équipe marketing");
             when(activities.queryActivityInfoLimitPage(any()))
                     .thenReturn(new ActivityInfoLimitPageRich(41L, Collections.singletonList(row)));
 
             client(context).perform(get("/ops/api/activities")
                             .header("Authorization", basic(PASSWORD))
-                            .param("activityId", "9007199254740993").param("activityName", " 积分抽奖 ")
-                            .param("creator", "运营组").param("page", "2").param("size", "20"))
+                            .param("activityId", "9007199254740993").param("activityName", " Tirage d'été ")
+                            .param("creator", "Équipe marketing").param("page", "2").param("size", "20"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.total").value(41))
                     .andExpect(jsonPath("$.rows[0].activityId").value("9007199254740993"));
@@ -106,8 +106,8 @@ class ActivityOpsTest {
             ArgumentCaptor<ActivityInfoLimitPageReq> req = ArgumentCaptor.forClass(ActivityInfoLimitPageReq.class);
             verify(activities).queryActivityInfoLimitPage(req.capture());
             assertEquals(9007199254740993L, req.getValue().getActivityId());
-            assertEquals("积分抽奖", req.getValue().getActivityName());
-            assertEquals("运营组", req.getValue().getCreator());
+            assertEquals("Tirage d'été", req.getValue().getActivityName());
+            assertEquals("Équipe marketing", req.getValue().getCreator());
             assertEquals(20, req.getValue().getPageBegin());
             assertEquals(20, req.getValue().getPageEnd());
         }

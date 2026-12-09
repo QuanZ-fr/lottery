@@ -4,9 +4,6 @@ import com.lottery.domain.rule.model.req.DecisionMatterReq;
 import com.lottery.domain.rule.service.logic.BaseLogic;
 import org.springframework.stereotype.Component;
 
-/**
- * 年龄规则
- */
 @Component
 public class UserAgeFilter extends BaseLogic {
 

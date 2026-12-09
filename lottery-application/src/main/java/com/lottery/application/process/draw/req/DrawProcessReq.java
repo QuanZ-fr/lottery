@@ -1,13 +1,8 @@
 package com.lottery.application.process.draw.req;
 
-/**
- * 抽奖请求
- */
 public class DrawProcessReq {
 
-    /** 用户ID */
     private String uId;
-    /** 活动ID */
     private Long activityId;
 
     public DrawProcessReq() {

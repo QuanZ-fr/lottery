@@ -6,9 +6,6 @@ import com.lottery.domain.award.model.res.DistributionRes;
 import com.lottery.domain.award.service.goods.IDistributionGoods;
 import org.springframework.stereotype.Component;
 
-/**
- * 描述类商品，以文字形式展示给用户
- */
 @Component
 public class DescGoods implements IDistributionGoods {
 

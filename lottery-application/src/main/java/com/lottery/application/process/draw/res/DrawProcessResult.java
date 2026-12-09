@@ -3,9 +3,6 @@ package com.lottery.application.process.draw.res;
 import com.lottery.common.Result;
 import com.lottery.domain.strategy.model.vo.DrawAwardVO;
 
-/**
- * 活动抽奖结果
- */
 public class DrawProcessResult extends Result {
 
     private DrawAwardVO drawAwardVO;

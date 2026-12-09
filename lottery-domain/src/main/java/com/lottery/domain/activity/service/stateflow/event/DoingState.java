@@ -5,46 +5,43 @@ import com.lottery.common.Result;
 import com.lottery.domain.activity.service.stateflow.AbstractState;
 import org.springframework.stereotype.Component;
 
-/**
- * 运行(活动中)状态
- */
 @Component
 public class DoingState extends AbstractState {
 
     @Override
     public Result arraignment(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动中不可提审");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A running activity cannot be submitted");
     }
 
     @Override
     public Result checkPass(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动中不可审核通过");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A running activity cannot be approved");
     }
 
     @Override
     public Result checkRefuse(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动中不可审核拒绝");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A running activity cannot be rejected");
     }
 
     @Override
     public Result checkRevoke(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动中不可撤销审核");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "A running activity cannot be withdrawn");
     }
 
     @Override
     public Result close(Long activityId, Enum<Constants.ActivityState> currentState) {
         boolean isSuccess = activityRepository.alterStatus(activityId, currentState, Constants.ActivityState.CLOSE);
-        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "活动关闭成功") : Result.buildErrorResult("活动状态变更失败");
+        return isSuccess ? Result.buildResult(Constants.ResponseCode.SUCCESS, "Activity closed") : Result.buildErrorResult("Activity state change failed");
     }
 
     @Override
     public Result open(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "非关闭活动不可开启");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Only a closed activity can be opened");
     }
 
     @Override
     public Result doing(Long activityId, Enum<Constants.ActivityState> currentState) {
-        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "活动中不可重复执行");
+        return Result.buildResult(Constants.ResponseCode.UN_ERROR, "Activity is already running");
     }
 
 }

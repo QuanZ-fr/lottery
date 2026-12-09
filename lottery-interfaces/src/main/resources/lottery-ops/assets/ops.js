@@ -7,8 +7,8 @@ const summary = document.querySelector("#summary");
 const size = document.querySelector("#size");
 const previous = document.querySelector("#prev");
 const next = document.querySelector("#next");
-const states = ["", "编辑", "待审核", "已撤审", "审核通过", "进行中", "审核拒绝", "已关闭", "已开启"];
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short"});
+const states = ["", "Editing", "In review", "Withdrawn", "Approved", "Running", "Rejected", "Closed", "Opened"];
+const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 let page = 1;
 let filters = {};
 let activeRequest;
@@ -35,10 +35,10 @@ function showRows(activities) {
     const name = text(row, "td", activity.activityName);
     text(name, "span", activity.activityId, "muted");
     const stateCell = row.insertCell();
-    text(stateCell, "span", states[activity.state] || "未知", activity.state === 5 ? "state running" : "state");
+    text(stateCell, "span", states[activity.state] || "Unknown", activity.state === 5 ? "state running" : "state");
     text(row, "td", (activity.stockSurplusCount ?? "—") + " / " + (activity.stockCount ?? "—"));
     const dates = text(row, "td", formatDate(activity.beginDateTime));
-    text(dates, "span", "至 " + formatDate(activity.endDateTime), "muted");
+    text(dates, "span", "to " + formatDate(activity.endDateTime), "muted");
     text(row, "td", activity.creator);
     fragment.append(row);
   }
@@ -61,15 +61,15 @@ async function loadActivities() {
   next.disabled = true;
   summary.textContent = "";
   rows.replaceChildren();
-  showStatus("正在加载活动…");
+  showStatus("Loading activities…");
   const params = new URLSearchParams({...filters, page, size: size.value});
 
   try {
     const response = await fetch("api/activities?" + params, {signal: request.signal});
     if (!response.ok) {
-      const message = response.status === 401 ? "登录已失效，请重新加载页面。"
-        : response.status === 400 ? "筛选条件无效，请检查后重新查询。"
-        : "活动列表加载失败，请重试。";
+      const message = response.status === 401 ? "Your session has expired, reload the page."
+        : response.status === 400 ? "Invalid filters, check them and search again."
+        : "Could not load activities, try again.";
       throw new Error(message);
     }
     const result = await response.json();
@@ -82,13 +82,13 @@ async function loadActivities() {
       return loadActivities();
     }
     showRows(result.rows);
-    showStatus(result.rows.length === 0 ? "没有符合条件的活动。" : "");
-    summary.textContent = "共 " + result.total + " 条 · 第 " + page + " / " + pages + " 页";
+    showStatus(result.rows.length === 0 ? "No matching activities." : "");
+    summary.textContent = result.total + " results · page " + page + " / " + pages;
     previous.disabled = page === 1;
     next.disabled = page >= pages;
   } catch (error) {
     if (activeRequest === request && error.name !== "AbortError") {
-      showStatus(error instanceof TypeError ? "连接失败，请重试。" : error.message, true);
+      showStatus(error instanceof TypeError ? "Connection failed, try again." : error.message, true);
     }
   }
 }

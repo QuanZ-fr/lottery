@@ -13,8 +13,8 @@ CREATE TABLE activity (
   strategy_id bigint DEFAULT NULL,
   state tinyint DEFAULT NULL,
   creator varchar(64) DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY unique_activity_id (activity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -25,8 +25,8 @@ CREATE TABLE award (
   award_type tinyint DEFAULT NULL,
   award_name varchar(64) DEFAULT NULL,
   award_content varchar(128) DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_award_id (award_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -69,8 +69,8 @@ CREATE TABLE strategy (
   grant_type tinyint DEFAULT NULL,
   grant_date datetime(3) DEFAULT NULL,
   ext_info varchar(128) DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY strategy_strategyId_uindex (strategy_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

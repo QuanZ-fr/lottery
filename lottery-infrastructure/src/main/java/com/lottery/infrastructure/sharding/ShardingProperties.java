@@ -21,6 +21,13 @@ public record ShardingProperties(Database main,
                                  @DefaultValue("true") boolean migrate,
                                  @DefaultValue("false") boolean demoData) {
 
+    /**
+     * Connection settings of one database. A shard without credentials uses those of the main database.
+     */
     public record Database(String url, String username, String password) {
+
+        Database orCredentialsOf(Database main) {
+            return username == null ? new Database(url, main.username(), main.password()) : this;
+        }
     }
 }

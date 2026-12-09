@@ -2,7 +2,7 @@
 
 CREATE TABLE user_strategy_export_000 (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(32) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   order_id bigint DEFAULT NULL,
   strategy_id bigint DEFAULT NULL,
@@ -16,15 +16,15 @@ CREATE TABLE user_strategy_export_000 (
   award_content varchar(128) DEFAULT NULL,
   uuid varchar(128) DEFAULT NULL,
   mq_state tinyint DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uuid (uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE user_strategy_export_001 (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(32) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   order_id bigint DEFAULT NULL,
   strategy_id bigint DEFAULT NULL,
@@ -38,15 +38,15 @@ CREATE TABLE user_strategy_export_001 (
   award_content varchar(128) DEFAULT NULL,
   uuid varchar(128) DEFAULT NULL,
   mq_state tinyint DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uuid (uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE user_strategy_export_002 (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(32) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   order_id bigint DEFAULT NULL,
   strategy_id bigint DEFAULT NULL,
@@ -60,15 +60,15 @@ CREATE TABLE user_strategy_export_002 (
   award_content varchar(128) DEFAULT NULL,
   uuid varchar(128) DEFAULT NULL,
   mq_state tinyint DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uuid (uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE user_strategy_export_003 (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(32) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   order_id bigint DEFAULT NULL,
   strategy_id bigint DEFAULT NULL,
@@ -82,15 +82,15 @@ CREATE TABLE user_strategy_export_003 (
   award_content varchar(128) DEFAULT NULL,
   uuid varchar(128) DEFAULT NULL,
   mq_state tinyint DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uuid (uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE user_take_activity (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(32) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   take_id bigint DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   activity_name varchar(64) DEFAULT NULL,
@@ -99,20 +99,20 @@ CREATE TABLE user_take_activity (
   strategy_id int DEFAULT NULL,
   state tinyint DEFAULT NULL,
   uuid varchar(128) DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uuid (uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE user_take_activity_count (
   id bigint NOT NULL AUTO_INCREMENT,
-  u_id varchar(20) DEFAULT NULL,
+  u_id varchar(64) DEFAULT NULL,
   activity_id bigint DEFAULT NULL,
   total_count int DEFAULT NULL,
   left_count int DEFAULT NULL,
-  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
-  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP,
+  create_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
+  update_time datetime(3) DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY idx_uId_activityId (u_id,activity_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

@@ -5,9 +5,6 @@ import com.lottery.domain.award.service.goods.DistributionBase;
 import com.lottery.domain.award.service.goods.PrizeFulfillment;
 import org.springframework.stereotype.Component;
 
-/**
- * 实物发货类商品
- */
 @Component
 public class PhysicalGoods extends DistributionBase {
 

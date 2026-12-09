@@ -1,15 +1,9 @@
 package com.lottery.domain.rule.model.vo;
 
-/**
- * 规则树根配置
- */
 public class TreeRootVO {
 
-    /** 规则树ID */
     private Long treeId;
-    /** 规则树根ID */
     private Long treeRootNodeId;
-    /** 规则树名称 */
     private String treeName;
 
     public Long getTreeId() {

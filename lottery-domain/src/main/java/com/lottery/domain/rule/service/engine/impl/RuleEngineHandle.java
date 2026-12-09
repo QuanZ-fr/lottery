@@ -10,9 +10,6 @@ import org.springframework.stereotype.Service;
 
 import jakarta.annotation.Resource;
 
-/**
- * 规则引擎处理器
- */
 @Service("ruleEngineHandle")
 public class RuleEngineHandle extends EngineBase {
 
@@ -21,16 +18,16 @@ public class RuleEngineHandle extends EngineBase {
 
     @Override
     public EngineResult process(DecisionMatterReq matter) {
-        // 决策规则树
+        // Rule tree
         TreeRuleRich treeRuleRich = ruleRepository.queryTreeRuleRich(matter.getTreeId());
         if (null == treeRuleRich) {
             throw new RuntimeException("Tree Rule is null!");
         }
 
-        // 决策节点
+        // Decision node
         TreeNodeVO treeNodeInfo = engineDecisionMaker(treeRuleRich, matter);
 
-        // 决策结果
+        // Decision
         return new EngineResult(matter.getUserId(), treeNodeInfo.getTreeId(), treeNodeInfo.getTreeNodeId(), treeNodeInfo.getNodeValue());
     }
 

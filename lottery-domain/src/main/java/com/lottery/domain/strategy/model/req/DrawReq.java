@@ -1,23 +1,11 @@
 package com.lottery.domain.strategy.model.req;
 
-/**
- * 抽奖请求对象
- */
 public class DrawReq {
 
-    /**
-     * 用户ID
-     */
     private String uId;
 
-    /**
-     * 策略ID
-     */
     private Long strategyId;
 
-    /**
-     * 防重ID
-     */
     private String uuid;
 
     public DrawReq() {
