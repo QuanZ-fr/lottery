@@ -41,18 +41,27 @@ A request that stops after writing its hold but before Redis counts its unit lea
 unit points to. The stock job also lists holds older than the threshold from the shards and releases them
 under the same lock, so a later rebuild does not count them as used.
 
-A counter that survives with old data is harder to see than one that is lost. With Redis replication, a
-failover can promote a replica that missed the last takes, and that counter would grant those units again.
-Set `lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to the number of replicas: each take
-then waits (`WAIT`, `lottery.stock.replica-ack-timeout`, 100 ms by default) until the replicas have the unit,
-and a unit they did not acknowledge in time is given back and the request fails instead of winning. WAIT
-covers the writes of one connection, so it runs right after the take on the same connection; with Lettuce's
-shared connection, other Redis commands of the instance wait behind it for one replication round trip. As a
-second line, the stock job reads the recorded participations and then the counter: a healthy counter can
-never count fewer. If it does, the job drops it, logs an error and counts `lottery.stock.counter.discarded`
-(alert on any), and the next take rebuilds it. That check finds an old counter within one job run; it does
-not stop a sale in between, which only the replica acknowledgements prevent. A single Redis with AOF needs
-neither.
+A counter that survives with old data is harder to see than one that is lost: a failover to a replica that
+missed the last takes, or a restore from a backup, gives a counter that grants those units again. Redis
+cannot rule that out, so the stock cap is kept in the main database as well. Each unit Redis grants is then
+claimed in `activity_stock_claim`, in the same transaction as a conditional increment of
+`activity.stock_claimed` (`stock_claimed < stock_count`). A take whose claim is refused gives its Redis unit
+and its hold back and gets `SOLD_OUT`, whatever Redis said, before anything is recorded. Only units Redis
+grants reach the database, so the activity row is updated at most once per unit of stock, not per request.
+A claim is confirmed once the participation is recorded. It is released only when the take is known never to
+record: refused by its own request, or marked released under the shard lock by the stock job. The job also
+settles unconfirmed claims older than the threshold, for requests that stopped between claiming and
+recording. A claim stuck there makes the activity sell less for up to the threshold, never more.
+
+Two more measures keep the database from having to refuse often. With replicas, set
+`lottery.stock.min-replica-acks` (`LOTTERY_STOCK_MIN_REPLICA_ACKS`) to their number: each take then waits
+(`WAIT`, `lottery.stock.replica-ack-timeout`, 100 ms by default) until the replicas have the unit, and a unit
+they did not acknowledge in time is given back and the request fails. WAIT covers the writes of one
+connection, so it runs right after the take on the same connection; with Lettuce's shared connection, other
+Redis commands of the instance wait behind it for one replication round trip. WAIT makes a lost write less
+likely but does not make it impossible. The stock job also reads the recorded participations and then the
+counter: a healthy counter can never count fewer. If it does, the job drops it, logs an error and counts
+`lottery.stock.counter.discarded` (alert on any), and the next take rebuilds it.
 
 ## Draw and prize stock
 
@@ -136,12 +145,13 @@ delivery and the local database transaction does not commit.
 
 - Pause draws and stop the old instances before starting the new version. Old writers lack the stock guard.
   Flyway applies main and shard migrations separately, including the main ID sequence and the shard stock
-  guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. Version 8
-  holds undelivered manual-grant orders written by earlier versions, so that they still need an operator.
-  Version 9 gives back to delivery the manual-grant orders that version 8 held again although an operator had
-  released them under version 7 (created after version 7 and updated during version 8's run, as Flyway
-  recorded it). Version 10 dates the stock holds so stale ones can be found, and version 11 widens
-  `strategy_id` to 64 bits and indexes held orders by id. Main version 6 widens `rule_tree_node.tree_id`. The
+  guard in version 5. Shard versions 6 and 7 add the stock hold columns and the order resend count. Version 7
+  also holds the undelivered manual-grant orders written by earlier versions, so that they still need an
+  operator: it is the version that starts creating manual grants held, so every waiting one it finds predates
+  approvals, and no later migration changes a manual grant. Version 8 dates the stock holds so stale ones can
+  be found, and version 9 widens `strategy_id` to 64 bits and indexes held orders by id. Main version 6
+  widens `rule_tree_node.tree_id`. Main version 7 adds the stock ledger and starts each activity's claimed
+  count from the remaining stock last shown, so run the stock job with draws paused before upgrading. The
   deployment uses four order tables per shard. A different shard layout requires a
   data migration.
 - Set `LOTTERY_LEGACY_TOPICS_ENABLED=true` to consume `lottery_invoice` and `lottery_activity_partake`

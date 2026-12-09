@@ -6,6 +6,7 @@ import com.lottery.domain.activity.ActivityRepository;
 import com.lottery.domain.activity.ActivityStock;
 import com.lottery.domain.activity.ActivityStockReconciliation;
 import com.lottery.domain.activity.ParticipationRepository;
+import com.lottery.domain.activity.StockLedger;
 import com.lottery.domain.award.AwardDelivery;
 import com.lottery.domain.award.PrizeFulfillment;
 import com.lottery.domain.rule.RuleEngine;
@@ -45,9 +46,10 @@ public class DomainConfiguration {
             ActivityRepository activities,
             ParticipationRepository participations,
             ActivityStock stock,
+            StockLedger ledger,
             IdGenerator ids,
             Clock clock) {
-        return new ActivityParticipation(activities, participations, stock, ids, clock);
+        return new ActivityParticipation(activities, participations, stock, ledger, ids, clock);
     }
 
     @Bean
@@ -55,9 +57,10 @@ public class DomainConfiguration {
             ActivityRepository activities,
             ParticipationRepository participations,
             ActivityStock stock,
+            StockLedger ledger,
             Clock clock,
             @Value("${lottery.stock.stale-after:PT10M}") Duration staleAfter) {
-        return new ActivityStockReconciliation(activities, participations, stock, clock, staleAfter);
+        return new ActivityStockReconciliation(activities, participations, stock, ledger, clock, staleAfter);
     }
 
     @Bean

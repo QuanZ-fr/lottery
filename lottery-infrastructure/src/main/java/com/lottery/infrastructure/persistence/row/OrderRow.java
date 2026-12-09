@@ -11,13 +11,14 @@ import java.util.Arrays;
 
 /**
  * The part of a {@code user_strategy_export} row needed to deliver its prize. Rows of earlier versions can have
- * no grant type or state: they are delivered at once.
+ * no grant type or state: they are delivered at once. The award type can be missing or unknown in such rows
+ * too, so it is read as a nullable number and checked before the row is used as an invoice.
  */
 public record OrderRow(
         String userId,
         long orderId,
         String awardId,
-        int awardType,
+        Integer awardType,
         String awardName,
         String awardContent,
         Integer grantType,
@@ -40,20 +41,28 @@ public record OrderRow(
     }
 
     public boolean knownAwardType() {
-        return Arrays.stream(AwardType.values()).anyMatch(type -> type.code() == awardType);
+        return awardType != null && Arrays.stream(AwardType.values()).anyMatch(type -> type.code() == awardType);
+    }
+
+    /** @throws IllegalStateException if the award type is missing or unknown */
+    public AwardType type() {
+        if (!knownAwardType()) {
+            throw new IllegalStateException("Order " + orderId + " has unknown award type " + awardType);
+        }
+        return AwardType.fromCode(awardType);
     }
 
     public OrderView toView() {
-        String type = knownAwardType() ? AwardType.fromCode(awardType).name() : "UNKNOWN(" + awardType + ")";
+        String type = knownAwardType() ? type().name() : "UNKNOWN(" + awardType + ")";
         return new OrderView(
                 orderId, userId, awardId, awardName, type, GrantState.fromCode(grantState), deliveryResends);
     }
 
     public Award toAward() {
-        return new Award(awardId, AwardType.fromCode(awardType), awardName, awardContent);
+        return new Award(awardId, type(), awardName, awardContent);
     }
 
     public Invoice toInvoice() {
-        return new Invoice(orderId, userId, awardId, AwardType.fromCode(awardType), awardName, awardContent);
+        return new Invoice(orderId, userId, awardId, type(), awardName, awardContent);
     }
 }

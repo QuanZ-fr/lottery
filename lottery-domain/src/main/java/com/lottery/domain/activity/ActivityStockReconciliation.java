@@ -16,6 +16,7 @@ import java.util.OptionalLong;
  *       otherwise count as used: released;
  *   <li>a stale counter, for example after a Redis failover to a replica that missed the latest takes: it can
  *       never count fewer units than the participations recorded, so if it does it is dropped and rebuilt;
+ *   <li>claims in the stock ledger of takes that were never recorded, left by a request that stopped: released;
  *   <li>the remaining stock shown in the database, recomputed from the participations actually recorded.
  * </ul>
  *
@@ -27,6 +28,7 @@ public final class ActivityStockReconciliation {
     private final ActivityRepository activities;
     private final ParticipationRepository participations;
     private final ActivityStock stock;
+    private final StockLedger ledger;
     private final Clock clock;
     private final Duration staleAfter;
 
@@ -35,18 +37,25 @@ public final class ActivityStockReconciliation {
             ActivityRepository activities,
             ParticipationRepository participations,
             ActivityStock stock,
+            StockLedger ledger,
             Clock clock,
             Duration staleAfter) {
         this.activities = activities;
         this.participations = participations;
         this.stock = stock;
+        this.ledger = ledger;
         this.clock = clock;
         this.staleAfter = staleAfter;
     }
 
     /** What one reconciliation did. */
     public record Result(
-            int confirmed, int givenBack, int holdsReleased, boolean counterDiscarded, int remainingStock) {}
+            int confirmed,
+            int givenBack,
+            int holdsReleased,
+            int claimsReleased,
+            boolean counterDiscarded,
+            int remainingStock) {}
 
     public Result reconcile(Activity activity) {
         long activityId = activity.activityId();
@@ -54,22 +63,22 @@ public final class ActivityStockReconciliation {
         int givenBack = 0;
         Instant staleBefore = clock.instant().minus(staleAfter);
         for (TakeRef take : stock.inFlightSince(activityId, staleBefore)) {
-            if (participations.settleExpiredStock(take.userId(), take.takeId())) {
-                stock.confirm(activityId, take);
+            if (settle(activityId, take)) {
                 confirmed++;
             } else {
-                stock.giveBack(activityId, take);
                 givenBack++;
             }
         }
         int holdsReleased = 0;
         for (TakeRef hold : participations.staleHolds(activityId, staleAfter)) {
-            if (participations.settleExpiredStock(hold.userId(), hold.takeId())) {
-                stock.confirm(activityId, hold);
-            } else {
-                // Does nothing unless Redis counted the unit after all.
-                stock.giveBack(activityId, hold);
+            if (!settle(activityId, hold)) {
                 holdsReleased++;
+            }
+        }
+        int claimsReleased = 0;
+        for (TakeRef claim : ledger.unconfirmed(activityId, staleAfter)) {
+            if (!settle(activityId, claim)) {
+                claimsReleased++;
             }
         }
         // Read the records first: a healthy counter counts at least every take recorded before it is read.
@@ -81,6 +90,24 @@ public final class ActivityStockReconciliation {
         }
         int remaining = (int) Math.max(0, activity.stockCount() - used);
         activities.storeStockSurplus(activityId, remaining);
-        return new Result(confirmed, givenBack, holdsReleased, counterDiscarded, remaining);
+        return new Result(confirmed, givenBack, holdsReleased, claimsReleased, counterDiscarded, remaining);
+    }
+
+    /**
+     * Closes a stale take under the user's database lock: a recorded take keeps its unit and its claim; any
+     * other is marked released, so that it can never be recorded, and then gives both back. Giving back what the
+     * take does not hold does nothing.
+     *
+     * @return whether the take was recorded
+     */
+    private boolean settle(long activityId, TakeRef take) {
+        if (participations.settleExpiredStock(take.userId(), take.takeId())) {
+            stock.confirm(activityId, take);
+            ledger.confirm(activityId, take);
+            return true;
+        }
+        stock.giveBack(activityId, take);
+        ledger.release(activityId, take);
+        return false;
     }
 }

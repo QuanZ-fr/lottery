@@ -46,8 +46,11 @@ order shown with an `UNKNOWN(...)` award type cannot be released until its type 
 ## Stock counter alerts
 
 Alert on any increase of `lottery.stock.counter.discarded`: Redis lost writes it had acknowledged, usually a
-failover to a replica that was behind. The counter was rebuilt, but units may have been sold twice in the
-minute before. With replicas, set `LOTTERY_STOCK_MIN_REPLICA_ACKS` to their number so this cannot happen.
+failover to a replica that was behind, or a restore. The stock ledger in the main database still refused
+every unit beyond the stock, so nothing was oversold; until the job ran, those refusals cost a main-database
+round trip each instead of being answered by Redis. The counter is rebuilt at the next take. With replicas, set `LOTTERY_STOCK_MIN_REPLICA_ACKS` to their number to make this
+rare. Warnings about released stock claims mean requests stopped between claiming a unit and recording the
+participation; the units are available again.
 
 ## Upgrading an existing deployment
 

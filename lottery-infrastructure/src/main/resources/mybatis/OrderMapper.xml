@@ -7,9 +7,11 @@
         delivery_resends
     </sql>
 
-    <!-- Automatic delivery applies: not delivered, not held, and the grant date of a scheduled grant has come. -->
+    <!-- Automatic delivery applies: not delivered, not held, and the grant date of a scheduled grant has come.
+         A row without an order id cannot be delivered or held; it is left out so it cannot stop the batch. -->
     <sql id="dueForDelivery">
-        (grant_state IS NULL OR grant_state = 0)
+        order_id IS NOT NULL
+        AND (grant_state IS NULL OR grant_state = 0)
         AND (grant_type IS NULL OR grant_type &lt;&gt; 2 OR grant_date IS NULL OR grant_date &lt;= #{now})
     </sql>
 

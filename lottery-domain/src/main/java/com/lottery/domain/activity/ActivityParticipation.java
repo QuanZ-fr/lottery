@@ -17,6 +17,7 @@ public final class ActivityParticipation {
     private final ActivityRepository activities;
     private final ParticipationRepository participations;
     private final ActivityStock stock;
+    private final StockLedger ledger;
     private final IdGenerator ids;
     private final Clock clock;
 
@@ -24,11 +25,13 @@ public final class ActivityParticipation {
             ActivityRepository activities,
             ParticipationRepository participations,
             ActivityStock stock,
+            StockLedger ledger,
             IdGenerator ids,
             Clock clock) {
         this.activities = activities;
         this.participations = participations;
         this.stock = stock;
+        this.ledger = ledger;
         this.ids = ids;
         this.clock = clock;
     }
@@ -77,6 +80,23 @@ public final class ActivityParticipation {
             dropHold(take, soldOut);
             throw soldOut;
         }
+        // Redis may grant a unit again after restoring an old counter; the database never has more claims than
+        // units. An unknown claim outcome is settled by recovery, which releases claims of unrecorded takes.
+        boolean claimed;
+        try {
+            claimed = ledger.claim(activityId, take);
+        } catch (RuntimeException failure) {
+            giveBack(activityId, take, failure);
+            dropHold(take, failure);
+            throw failure;
+        }
+        if (!claimed) {
+            LotteryException soldOut =
+                    new LotteryException(ErrorCode.SOLD_OUT, "Activity " + activityId + " is sold out");
+            giveBack(activityId, take, soldOut);
+            dropHold(take, soldOut);
+            throw soldOut;
+        }
         int remainingStock = taken.getAsInt();
         int sequence = left.isPresent() ? activity.takeCount() - left.getAsInt() + 1 : 1;
         try {
@@ -92,11 +112,12 @@ public final class ActivityParticipation {
                     requestKey));
         } catch (LotteryException failure) {
             if (failure.code() == ErrorCode.CONCURRENT_REQUEST) {
+                giveBack(activityId, take, failure);
                 try {
-                    stock.giveBack(activityId, take);
-                } catch (RuntimeException stockFailure) {
-                    // Reconciliation can retry releasing this unit.
-                    failure.addSuppressed(stockFailure);
+                    ledger.release(activityId, take);
+                } catch (RuntimeException ledgerFailure) {
+                    // Recovery releases the claims of takes that were never recorded.
+                    failure.addSuppressed(ledgerFailure);
                 }
                 // Nothing was recorded: a hold left behind would count as used stock in a counter rebuild.
                 dropHold(take, failure);
@@ -111,7 +132,21 @@ public final class ActivityParticipation {
         }
         // Unexpected database failures can leave the commit outcome unknown. The stock job checks the shard.
         stock.confirm(activityId, take);
+        try {
+            ledger.confirm(activityId, take);
+        } catch (RuntimeException ledgerFailure) {
+            // The participation is recorded; recovery confirms the claim from the user's database.
+        }
         return new Participation.Started(take.takeId(), activity.strategyId(), remainingStock);
+    }
+
+    /** Best effort: reconciliation gives back units left in flight. */
+    private void giveBack(long activityId, TakeRef take, RuntimeException cause) {
+        try {
+            stock.giveBack(activityId, take);
+        } catch (RuntimeException failure) {
+            cause.addSuppressed(failure);
+        }
     }
 
     /** Best effort: a hold left behind only counts at a counter rebuild, and recovery then releases it. */

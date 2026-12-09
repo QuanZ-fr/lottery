@@ -124,7 +124,7 @@ class DrawReliabilityTest {
         new ResourceDatabasePopulator(
                         new ClassPathResource("db/migration/shard/V5__participation_stock_guard.sql"),
                         new ClassPathResource("db/migration/shard/V6__participation_stock_hold.sql"),
-                        new ClassPathResource("db/migration/shard/V10__stale_hold_time.sql"))
+                        new ClassPathResource("db/migration/shard/V8__stale_hold_time.sql"))
                 .execute(userDatabase);
         userDb.execute(
                 "CREATE TABLE user_take_activity (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id VARCHAR(64), "
@@ -462,17 +462,21 @@ class DrawReliabilityTest {
     }
 
     @Test
-    void anOrderWithAnUnknownAwardTypeIsHeldWithoutStoppingTheOthers() {
+    void ordersWithAMissingOrUnknownAwardTypeAreHeldWithoutStoppingTheOthers() {
         insertTake(7);
         insertTake(8);
+        insertTake(9);
         assertThat(recordOrder(7, 100)).isTrue();
         assertThat(recordOrder(8, 101)).isTrue();
+        assertThat(recordOrder(9, 102)).isTrue();
         userDb.update("UPDATE user_strategy_export_000 SET award_type = 99 WHERE order_id = 100");
+        userDb.update("UPDATE user_strategy_export_000 SET award_type = NULL WHERE order_id = 102");
         userDb.update("UPDATE user_strategy_export_000 SET create_time = TIMESTAMPADD(MINUTE, -6, CURRENT_TIMESTAMP)");
 
         assertThat(orders.pendingInvoices()).extracting(Invoice::orderId).containsExactly(101L);
-        assertThat(orders.heldOrders(0, 10)).singleElement().satisfies(order -> assertThat(order.awardType())
-                .isEqualTo("UNKNOWN(99)"));
+        assertThat(orders.heldOrders(0, 10))
+                .extracting(OrderView::awardType)
+                .containsExactly("UNKNOWN(99)", "UNKNOWN(null)");
         assertThatThrownBy(() -> orders.releaseHeld(USER, 100))
                 .isInstanceOfSatisfying(
                         LotteryException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.INVALID_ORDER));
