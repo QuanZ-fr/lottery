@@ -178,4 +178,4 @@ Started from the open-source [Lottery](https://github.com/fuzhengwei/Lottery) co
 reworked: Spring Boot 2 / Java 8 → Spring Boot 4 / Java 25; Dubbo, Nacos and XXL-Job replaced by REST,
 OAuth2/JWT and ShedLock; domain rewritten without Spring; in-house shard routing; Flyway migrations;
 reliability fixes for stock, reservation, outbox delivery and idempotent consumers; admin API, observability,
-Testcontainers and Docker Compose. See `NOTICE`.
+Testcontainers and Docker Compose.
