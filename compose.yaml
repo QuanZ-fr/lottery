@@ -23,7 +23,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7.4
+    image: redis:8.0
     # Append-only file: the stock counters survive a restart instead of being rebuilt.
     command: ["redis-server", "--appendonly", "yes"]
     ports:
